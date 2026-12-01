@@ -5,5 +5,13 @@
   "display": "standalone",
   "background_color": "#09090b",
   "theme_color": "#10b981",
-  "description": "Track MTG decklist EUR prices, find weekly Cardmarket price dips, and get Telegram threshold alerts."
+  "description": "Track MTG decklist EUR prices, find weekly Cardmarket price dips, and get Telegram threshold alerts.",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
