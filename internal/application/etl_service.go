@@ -1,0 +1,228 @@
+package application
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/gigliofr/deck-drop/internal/adapters/scryfall"
+	"github.com/gigliofr/deck-drop/internal/domain"
+	"github.com/gigliofr/gokit/notifyx"
+)
+
+// ErrETLAlreadyRunning segnala che un job ETL è già in esecuzione.
+var ErrETLAlreadyRunning = errors.New("job ETL già in esecuzione")
+
+// ETLOptions configura la pipeline giornaliera Scryfall Bulk Data.
+type ETLOptions struct {
+	MinHistoryEUR float64
+	BatchSize     int
+	Logger        *slog.Logger
+	Ops           *notifyx.Ops
+	OnComplete    func(ctx context.Context) error
+	Now           func() time.Time
+}
+
+// ETLService orchestra lo scaricamento in streaming di Scryfall Bulk Data,
+// il salvataggio in cards + price_history, il ricalcolo delle statistiche e il trigger degli alert.
+type ETLService struct {
+	store   domain.Store
+	client  *scryfall.BulkClient
+	opts    ETLOptions
+	running atomic.Bool
+}
+
+// NewETLService crea un nuovo ETLService.
+func NewETLService(store domain.Store, client *scryfall.BulkClient, opts ETLOptions) *ETLService {
+	if opts.MinHistoryEUR <= 0 {
+		opts.MinHistoryEUR = 0.50
+	}
+	if opts.BatchSize <= 0 {
+		opts.BatchSize = 1000
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &ETLService{
+		store:  store,
+		client: client,
+		opts:   opts,
+	}
+}
+
+// SetOnComplete registra l'hook invocato al termine di ogni ETL riuscito (es. Alert Evaluation Engine).
+func (s *ETLService) SetOnComplete(fn func(ctx context.Context) error) {
+	s.opts.OnComplete = fn
+}
+
+// Run scarica l'ultimo default-cards da Scryfall e avvia l'ingestione completa.
+func (s *ETLService) Run(ctx context.Context) (domain.ETLStatus, error) {
+	if s.client == nil {
+		return domain.ETLStatus{}, errors.New("etl: client Scryfall non configurato")
+	}
+	meta, err := s.client.FetchMetadata(ctx)
+	if err != nil {
+		s.reportFailure("metadati Scryfall", err)
+		return domain.ETLStatus{}, err
+	}
+	s.opts.Logger.Info("etl: metadati Scryfall scaricati",
+		"download_uri", meta.DownloadURI,
+		"updated_at", meta.UpdatedAt,
+		"size_mb", meta.Size/(1<<20),
+	)
+
+	rc, err := s.client.OpenBulkStream(ctx, meta.DownloadURI)
+	if err != nil {
+		s.reportFailure("apertura stream Scryfall", err)
+		return domain.ETLStatus{}, err
+	}
+	defer rc.Close()
+
+	return s.RunFromReader(ctx, rc, meta.UpdatedAt)
+}
+
+// RunFromReader esegue l'intero workflow ETL leggendo l'array JSON da qualsiasi io.Reader
+// (usato sia dallo stream HTTP Scryfall sia da file locali per CLI/test).
+func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdatedAt string) (domain.ETLStatus, error) {
+	if !s.running.CompareAndSwap(false, true) {
+		return domain.ETLStatus{}, ErrETLAlreadyRunning
+	}
+	defer s.running.Store(false)
+
+	start := s.opts.Now().UTC()
+	prevStatus, _ := s.store.SystemState().GetETLStatus(ctx)
+
+	runningStatus := domain.ETLStatus{
+		Running:         true,
+		LastRunAt:       &start,
+		LastSuccessAt:   prevStatus.LastSuccessAt,
+		SourceUpdatedAt: sourceUpdatedAt,
+	}
+	_ = s.store.SystemState().SaveETLStatus(ctx, runningStatus)
+
+	todayStr := start.Format("2006-01-02")
+	since7d := start.AddDate(0, 0, -7).Format("2006-01-02")
+	since30d := start.AddDate(0, 0, -30).Format("2006-01-02")
+	since90d := start.AddDate(0, 0, -90).Format("2006-01-02")
+
+	cardBatch := make([]domain.Card, 0, s.opts.BatchSize)
+	histBatch := make([]domain.PricePoint, 0, s.opts.BatchSize)
+	currentPrices := make(map[string]float64, 65000)
+	snapshotsWritten := 0
+
+	flushBatches := func() error {
+		if len(cardBatch) > 0 {
+			if err := s.store.Cards().UpsertBatch(ctx, cardBatch); err != nil {
+				return fmt.Errorf("upsert cards batch: %w", err)
+			}
+			cardBatch = cardBatch[:0]
+		}
+		if len(histBatch) > 0 {
+			if err := s.store.PriceHistory().UpsertDailyBatch(ctx, histBatch); err != nil {
+				return fmt.Errorf("upsert price_history batch: %w", err)
+			}
+			snapshotsWritten += len(histBatch)
+			histBatch = histBatch[:0]
+		}
+		return nil
+	}
+
+	processed, stored, err := scryfall.StreamCards(ctx, r, start, func(card domain.Card) error {
+		effPrice := card.EffectiveEUR()
+		currentPrices[card.ID] = effPrice
+		cardBatch = append(cardBatch, card)
+
+		// Salva snapshot storico solo per carte con prezzo >= soglia (default €0.50) per tutelare i 512 MB di Atlas M0.
+		if card.CurrentPrices.EUR >= s.opts.MinHistoryEUR || (card.CurrentPrices.EUR == 0 && card.CurrentPrices.EURFoil >= s.opts.MinHistoryEUR) {
+			histBatch = append(histBatch, domain.PricePoint{
+				ScryfallID: card.ID,
+				OracleID:   card.OracleID,
+				Date:       todayStr,
+				EUR:        card.CurrentPrices.EUR,
+				EURFoil:    card.CurrentPrices.EURFoil,
+				RecordedAt: start,
+			})
+		}
+
+		if len(cardBatch) >= s.opts.BatchSize || len(histBatch) >= s.opts.BatchSize {
+			return flushBatches()
+		}
+		return nil
+	})
+	if err == nil {
+		err = flushBatches()
+	}
+
+	if err == nil {
+		s.opts.Logger.Info("etl: ricalcolo statistiche 7d/30d/90d", "cards", len(currentPrices))
+		var statsMap map[string]domain.CardStats
+		statsMap, err = s.store.PriceHistory().ComputeStats(ctx, currentPrices, since90d, since30d, since7d)
+		if err == nil {
+			err = s.store.Cards().UpdateStatsBatch(ctx, statsMap)
+		}
+	}
+
+	finishedAt := s.opts.Now().UTC()
+	durationMs := finishedAt.Sub(start).Milliseconds()
+
+	if err != nil {
+		failStatus := domain.ETLStatus{
+			Running:          false,
+			LastRunAt:        &start,
+			LastSuccessAt:    prevStatus.LastSuccessAt,
+			CardsProcessed:   processed,
+			CardsStored:      stored,
+			SnapshotsWritten: snapshotsWritten,
+			DurationMs:       durationMs,
+			LastError:        err.Error(),
+			SourceUpdatedAt:  sourceUpdatedAt,
+		}
+		_ = s.store.SystemState().SaveETLStatus(context.Background(), failStatus)
+		s.reportFailure("pipeline ETL", err)
+		return failStatus, err
+	}
+
+	finalStatus := domain.ETLStatus{
+		Running:          false,
+		LastRunAt:        &start,
+		LastSuccessAt:    &finishedAt,
+		CardsProcessed:   processed,
+		CardsStored:      stored,
+		SnapshotsWritten: snapshotsWritten,
+		DurationMs:       durationMs,
+		SourceUpdatedAt:  sourceUpdatedAt,
+	}
+	_ = s.store.SystemState().SaveETLStatus(ctx, finalStatus)
+
+	s.opts.Logger.Info("etl: completato con successo",
+		"processed", processed,
+		"stored", stored,
+		"snapshots", snapshotsWritten,
+		"duration_ms", durationMs,
+	)
+
+	if s.opts.OnComplete != nil {
+		if hookErr := s.opts.OnComplete(ctx); hookErr != nil {
+			s.opts.Logger.Error("etl: errore valutazione alert post-ETL", "err", hookErr)
+			if s.opts.Ops != nil {
+				s.opts.Ops.Error("etl_alerts", "errore valutazione alert post-ETL", hookErr)
+			}
+		}
+	}
+
+	return finalStatus, nil
+}
+
+func (s *ETLService) reportFailure(stage string, err error) {
+	s.opts.Logger.Error("etl: esecuzione fallita", "stage", stage, "err", err)
+	if s.opts.Ops != nil {
+		s.opts.Ops.Error("scryfall_etl", "ETL Scryfall fallito ("+stage+")", err)
+	}
+}

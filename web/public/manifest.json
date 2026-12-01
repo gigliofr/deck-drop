@@ -1,0 +1,9 @@
+{
+  "name": "DeckDrop — MTG Price & Dip Radar",
+  "short_name": "DeckDrop",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#10b981",
+  "description": "Track MTG decklist EUR prices, find weekly Cardmarket price dips, and get Telegram threshold alerts."
+}

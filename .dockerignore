@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+data
+tmp
+web/node_modules
+web/dist
+*.test
+*.out
+README.md

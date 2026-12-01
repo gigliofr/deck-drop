@@ -1,0 +1,23 @@
+# Binaries (root-anchored)
+/deck-drop
+/deck-drop.exe
+/deck-drop-etl
+/deck-drop-etl.exe
+*.exe
+*.out
+*.test
+
+# Environment & local data
+.env
+.env.local
+/data/
+/tmp/
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Go workspace
+go.work
+go.work.sum
