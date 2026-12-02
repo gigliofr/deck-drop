@@ -1,6 +1,8 @@
 package scryfall
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gigliofr/deck-drop/internal/domain"
 )
@@ -21,12 +24,31 @@ const (
 )
 
 // BulkMetadata descrive la risposta di https://api.scryfall.com/bulk-data/default-cards.
+// Supporta sia il formato corrente Scryfall (.jsonl.gz in jsonl_download_uri) sia il formato legacy JSON array (download_uri).
 type BulkMetadata struct {
-	Object      string `json:"object"`
-	Type        string `json:"type"`
-	UpdatedAt   string `json:"updated_at"`
-	DownloadURI string `json:"download_uri"`
-	Size        int64  `json:"size"`
+	Object           string `json:"object"`
+	Type             string `json:"type"`
+	UpdatedAt        string `json:"updated_at"`
+	DownloadURI      string `json:"download_uri"`
+	JSONLDownloadURI string `json:"jsonl_download_uri"`
+	Size             int64  `json:"size"`
+	CompressedSize   int64  `json:"compressed_size"`
+}
+
+// EffectiveURI restituisce l'URI di download preferendo l'archivio compresso .jsonl.gz.
+func (m BulkMetadata) EffectiveURI() string {
+	if u := strings.TrimSpace(m.JSONLDownloadURI); u != "" {
+		return u
+	}
+	return strings.TrimSpace(m.DownloadURI)
+}
+
+// EffectiveSize restituisce la dimensione nota del payload (compressa o non compressa).
+func (m BulkMetadata) EffectiveSize() int64 {
+	if m.CompressedSize > 0 {
+		return m.CompressedSize
+	}
+	return m.Size
 }
 
 type rawImageURIs struct {
@@ -89,7 +111,7 @@ func NewBulkClient(bulkURL string) *BulkClient {
 	}
 }
 
-// FetchMetadata recupera download_uri e timestamp dell'ultimo default-cards.
+// FetchMetadata recupera jsonl_download_uri / download_uri e timestamp dell'ultimo default-cards.
 func (c *BulkClient) FetchMetadata(ctx context.Context) (*BulkMetadata, error) {
 	body, err := c.getWithRetry(ctx, c.bulkURL)
 	if err != nil {
@@ -99,8 +121,20 @@ func (c *BulkClient) FetchMetadata(ctx context.Context) (*BulkMetadata, error) {
 	if err := json.Unmarshal(body, &meta); err != nil {
 		return nil, fmt.Errorf("scryfall decode metadata: %w", err)
 	}
-	if strings.TrimSpace(meta.DownloadURI) == "" {
-		return nil, errors.New("scryfall metadata: download_uri vuoto")
+	if meta.EffectiveURI() == "" && meta.Object == "list" {
+		var list struct {
+			Data []BulkMetadata `json:"data"`
+		}
+		if err := json.Unmarshal(body, &list); err == nil {
+			for _, item := range list.Data {
+				if item.Type == "default_cards" && item.EffectiveURI() != "" {
+					return &item, nil
+				}
+			}
+		}
+	}
+	if meta.EffectiveURI() == "" {
+		return nil, errors.New("scryfall metadata: jsonl_download_uri/download_uri vuoto")
 	}
 	return &meta, nil
 }
@@ -112,7 +146,7 @@ func (c *BulkClient) OpenBulkStream(ctx context.Context, downloadURI string) (io
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", "*/*")
 
 	resp, err := c.streamClient.Do(req)
 	if err != nil {
@@ -169,44 +203,99 @@ func (c *BulkClient) getWithRetry(ctx context.Context, endpoint string) ([]byte,
 	return nil, lastErr
 }
 
-// StreamCards legge un array JSON di carte Scryfall token-per-token (< 100 MB RAM),
-// filtra digital/token/memorabilia e le carte prive di prezzo EUR, invocando onCard per ogni carta valida.
+// StreamCards legge sia un flusso JSONL (.jsonl / .jsonl.gz, un oggetto per riga) sia un array JSON ([...]),
+// decomprimendo automaticamente eventuali stream gzip (magic header 0x1f 0x8b) con RAM < 50 MB.
 func StreamCards(ctx context.Context, r io.Reader, now time.Time, onCard func(card domain.Card) error) (processed int, kept int, err error) {
-	dec := json.NewDecoder(r)
+	br := bufio.NewReaderSize(r, 64<<10)
 
-	tok, err := dec.Token()
+	// Rileva automaticamente compressione gzip (es. default-cards-*.jsonl.gz di Scryfall).
+	if magic, peekErr := br.Peek(2); peekErr == nil && magic[0] == 0x1f && magic[1] == 0x8b {
+		gz, gzErr := gzip.NewReader(br)
+		if gzErr != nil {
+			return 0, 0, fmt.Errorf("apertura stream gzip: %w", gzErr)
+		}
+		defer gz.Close()
+		br = bufio.NewReaderSize(gz, 64<<10)
+	}
+
+	firstByte, err := peekFirstNonSpace(br)
+	if errors.Is(err, io.EOF) {
+		return 0, 0, nil
+	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("apertura JSON array: %w", err)
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok || delim != '[' {
-		return 0, 0, fmt.Errorf("atteso array JSON '[' iniziale, trovato %v", tok)
+		return 0, 0, fmt.Errorf("lettura inizio stream: %w", err)
 	}
 
+	dec := json.NewDecoder(br)
 	ts := now.UTC()
-	for dec.More() {
+
+	handleRaw := func(rc *rawCard) error {
+		processed++
+		card, ok := normalizeCard(rc, ts)
+		if !ok {
+			return nil
+		}
+		kept++
+		return onCard(card)
+	}
+
+	// Caso A: Array JSON classico [ {...}, {...} ]
+	if firstByte == '[' {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, 0, fmt.Errorf("apertura JSON array: %w", err)
+		}
+		if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+			return 0, 0, fmt.Errorf("atteso '[', trovato %v", tok)
+		}
+		for dec.More() {
+			if err := ctx.Err(); err != nil {
+				return processed, kept, err
+			}
+			var rc rawCard
+			if err := dec.Decode(&rc); err != nil {
+				return processed, kept, fmt.Errorf("decodifica elemento #%d: %w", processed+1, err)
+			}
+			if err := handleRaw(&rc); err != nil {
+				return processed, kept, err
+			}
+		}
+		_, _ = dec.Token()
+		return processed, kept, nil
+	}
+
+	// Caso B: JSON Lines (.jsonl), un oggetto JSON autonomo per riga.
+	for {
 		if err := ctx.Err(); err != nil {
 			return processed, kept, err
 		}
 		var rc rawCard
 		if err := dec.Decode(&rc); err != nil {
-			return processed, kept, fmt.Errorf("decodifica elemento #%d: %w", processed+1, err)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return processed, kept, fmt.Errorf("decodifica JSONL riga #%d: %w", processed+1, err)
 		}
-		processed++
-
-		card, ok := normalizeCard(&rc, ts)
-		if !ok {
-			continue
-		}
-		kept++
-		if err := onCard(card); err != nil {
+		if err := handleRaw(&rc); err != nil {
 			return processed, kept, err
 		}
 	}
-
-	// Consuma il token di chiusura ']'
-	_, _ = dec.Token()
 	return processed, kept, nil
+}
+
+func peekFirstNonSpace(br *bufio.Reader) (byte, error) {
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		if !unicode.IsSpace(rune(b)) {
+			if err := br.UnreadByte(); err != nil {
+				return 0, err
+			}
+			return b, nil
+		}
+	}
 }
 
 func isExcludedLayoutOrSet(layout, setType string) bool {

@@ -1,6 +1,8 @@
 package application
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"strings"
 	"testing"
@@ -147,5 +149,21 @@ func TestETLServiceStreamingFiltersStatsAndHook(t *testing.T) {
 	}
 	if len(dips) != 1 || dips[0].ID != "card-ragavan" || dips[0].Stats.DropPct7d != -25.0 {
 		t.Fatalf("expected Ragavan with -25%% drop, got %+v", dips)
+	}
+
+	// Verifica formato Scryfall 2026: archivio compresso .jsonl.gz (un JSON per riga senza parentesi quadre).
+	jsonlRaw := `{"id":"card-sol-ring","oracle_id":"ora-sol","name":"Sol Ring","set":"cmm","set_name":"Commander Masters","collector_number":"410","rarity":"uncommon","layout":"normal","digital":false,"prices":{"eur":"1.35"}}` + "\n" +
+		`{"id":"card-bolt-jsonl","oracle_id":"ora-bolt","name":"Lightning Bolt","set":"2x2","set_name":"Double Masters 2022","collector_number":"117","rarity":"uncommon","layout":"normal","digital":false,"prices":{"eur":"1.60"}}` + "\n"
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	_, _ = gzw.Write([]byte(jsonlRaw))
+	_ = gzw.Close()
+
+	statusGZ, err := etl.RunFromReader(ctx, &gzBuf, "2026-12-01T04:00:00Z")
+	if err != nil {
+		t.Fatalf("gzipped JSONL ETL failed: %v", err)
+	}
+	if statusGZ.CardsProcessed != 2 || statusGZ.CardsStored != 2 {
+		t.Fatalf("expected 2 JSONL.gz cards stored, got %+v", statusGZ)
 	}
 }

@@ -72,13 +72,14 @@ func (s *ETLService) Run(ctx context.Context) (domain.ETLStatus, error) {
 		s.reportFailure("metadati Scryfall", err)
 		return domain.ETLStatus{}, err
 	}
+	dlURI := meta.EffectiveURI()
 	s.opts.Logger.Info("etl: metadati Scryfall scaricati",
-		"download_uri", meta.DownloadURI,
+		"download_uri", dlURI,
 		"updated_at", meta.UpdatedAt,
-		"size_mb", meta.Size/(1<<20),
+		"size_mb", meta.EffectiveSize()/(1<<20),
 	)
 
-	rc, err := s.client.OpenBulkStream(ctx, meta.DownloadURI)
+	rc, err := s.client.OpenBulkStream(ctx, dlURI)
 	if err != nil {
 		s.reportFailure("apertura stream Scryfall", err)
 		return domain.ETLStatus{}, err
