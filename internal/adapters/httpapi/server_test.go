@@ -163,4 +163,12 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete alert expected 204, got %d", rec.Code)
 	}
+
+	// 7. GET /privacy (gokit/privacyx)
+	req = httptest.NewRequest(http.MethodGet, "/privacy", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "DeckDrop") {
+		t.Fatalf("privacy expected 200 HTML with DeckDrop, got %d", rec.Code)
+	}
 }

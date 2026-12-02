@@ -30,6 +30,12 @@ type Config struct {
 	TelegramBotUsername   string
 	TelegramMode          string // "polling" (default) | "webhook" | "disabled"
 	TelegramWebhookSecret string
+
+	PrivacyControllerName string
+	PrivacyContactEmail   string
+	ContentHubURL         string
+	ContentHubSpace       string
+	ContentHubKey         string
 }
 
 // IsDev indica se l'applicazione gira in modalità sviluppo locale.
@@ -78,5 +84,10 @@ func Load() Config {
 		TelegramBotUsername:       strings.TrimPrefix(envx.String("TELEGRAM_BOT_USERNAME", ""), "@"),
 		TelegramMode:              strings.ToLower(envx.String("TELEGRAM_MODE", "polling")),
 		TelegramWebhookSecret:     envx.String("TELEGRAM_WEBHOOK_SECRET", ""),
+		PrivacyControllerName:     envx.String("PRIVACY_CONTROLLER_NAME", "Francesco Giglio"),
+		PrivacyContactEmail:       envx.First("PRIVACY_CONTACT_EMAIL", "PRIVACY_CONTACT", "SUPPORT_EMAIL"),
+		ContentHubURL:             envx.String("CONTENT_HUB_URL", ""),
+		ContentHubSpace:           envx.String("CONTENT_HUB_SPACE", "deck-drop"),
+		ContentHubKey:             envx.String("CONTENT_HUB_KEY", ""),
 	}
 }

@@ -843,11 +843,19 @@ export default function App() {
             Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of
             Wizards of the Coast. ©Wizards of the Coast LLC. Price data provided by Scryfall.
           </p>
-          {health?.etl?.last_success_at && (
-            <div className="shrink-0 font-mono text-[11px] text-zinc-600">
-              Last ETL: {new Date(health.etl.last_success_at).toLocaleString()}
-            </div>
-          )}
+          <div className="flex shrink-0 flex-wrap items-center gap-4 text-xs">
+            <a
+              href="/privacy"
+              className="font-medium text-zinc-400 underline decoration-zinc-700 underline-offset-4 hover:text-emerald-400"
+            >
+              Privacy Policy (GDPR)
+            </a>
+            {health?.etl?.last_success_at && (
+              <span className="font-mono text-[11px] text-zinc-600">
+                Last ETL: {new Date(health.etl.last_success_at).toLocaleString()}
+              </span>
+            )}
+          </div>
         </div>
       </footer>
 

@@ -15,33 +15,44 @@ import (
 	"github.com/gigliofr/deck-drop/internal/application"
 	"github.com/gigliofr/deck-drop/internal/domain"
 	"github.com/gigliofr/gokit/analyticsx"
+	"github.com/gigliofr/gokit/contentx"
 	"github.com/gigliofr/gokit/httpx"
 	"github.com/gigliofr/gokit/logx"
 	"github.com/gigliofr/gokit/mw"
+	"github.com/gigliofr/gokit/privacyx"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
 // ServerOptions raccoglie le dipendenze e le opzioni HTTP di DeckDrop.
 type ServerOptions struct {
-	Store               domain.Store
-	CardSvc             *application.CardService
-	DeckSvc             *application.DeckService
-	PreconSvc           *application.PreconService
-	AlertSvc            *application.AlertService
-	Bot                 *telegram.Bot
-	TelegramBotUsername string
-	WebDistDir          string
-	CORSOrigins         []string
-	TrustProxy          bool
-	Logger              *slog.Logger
-	Analytics           *analyticsx.Client
-	PanicHook           mw.PanicHook
+	Store                 domain.Store
+	CardSvc               *application.CardService
+	DeckSvc               *application.DeckService
+	PreconSvc             *application.PreconService
+	AlertSvc              *application.AlertService
+	Bot                   *telegram.Bot
+	TelegramBotUsername   string
+	PublicURL             string
+	RetentionDays         int
+	PrivacyControllerName string
+	PrivacyContactEmail   string
+	ContentHubURL         string
+	ContentHubSpace       string
+	ContentHubKey         string
+	WebDistDir            string
+	CORSOrigins           []string
+	TrustProxy            bool
+	Logger                *slog.Logger
+	Analytics             *analyticsx.Client
+	PanicHook             mw.PanicHook
 }
 
-// Server espone le REST API /api/v1, /healthz e gli asset statici della SPA React.
+// Server espone le REST API /api/v1, /healthz, /privacy e gli asset statici della SPA React.
 type Server struct {
-	opts ServerOptions
+	opts    ServerOptions
+	privacy *privacyx.Registry
+	cms     *contentx.Client
 }
 
 // NewServer costruisce un nuovo Server HTTP.
@@ -55,7 +66,12 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Server{opts: opts}
+	s := &Server{
+		opts: opts,
+		cms:  newContentHubClient(opts.ContentHubURL, opts.ContentHubSpace, opts.ContentHubKey),
+	}
+	s.privacy = s.buildPrivacyRegistry()
+	return s
 }
 
 // Router restituisce l'http.Handler completo con middleware di sicurezza, log e rate limit.
@@ -99,10 +115,17 @@ func (s *Server) Router() http.Handler {
 		api.With(alertsLimit).Post("/alerts", s.handleCreateAlert)
 		api.With(alertsLimit).Delete("/alerts/{id}", s.handleDeleteAlert)
 
+		// GDPR (gokit/privacyx): esportazione JSON e cancellazione completa per chat_id
+		api.Method(http.MethodGet, "/privacy/export", s.privacy.ExportHandler(chatIDFromQuery))
+		api.With(alertsLimit).Delete("/privacy/erase", s.handleEraseByChatID)
+
 		if s.opts.Bot != nil && s.opts.Bot.Enabled() {
 			api.Post("/telegram/webhook", s.opts.Bot.WebhookHandler())
 		}
 	})
+
+	// Pagina informativa privacy pubblica (content-hub o gokit/privacyx)
+	r.Get("/privacy", s.handlePrivacy)
 
 	// Serve SPA static files con fallback su index.html (pattern quota-zero)
 	r.Get("/*", s.handleSPA)
