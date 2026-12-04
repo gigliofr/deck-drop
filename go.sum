@@ -1,7 +1,7 @@
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/gigliofr/gokit v0.7.0 h1:0T3bWLPSzzzkoguggPi7nEd7qpNkU9pfX+1d2mP8o9A=
-github.com/gigliofr/gokit v0.7.0/go.mod h1:z6n4h2506Nbyqja8n2U5JIBtxzjQoqiArdh6ThabrT4=
+github.com/gigliofr/gokit v0.7.1 h1:VLTcJ1ruHLQt49FJ6PvxCvX4MHdMnzVdFBcW/NtTbeE=
+github.com/gigliofr/gokit v0.7.1/go.mod h1:uColx3McoSW0+JkvuBZJueIywl3poltFNNhNsiSlLXc=
 github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
 github.com/go-chi/chi/v5 v5.5.0/go.mod h1:d1IG7GtKPSjPyBP365PH8sAGVHk3qfB/IhjFNRH1wWM=
 github.com/golang/snappy v0.0.4 h1:yAGX7huGHXlcLOEtBnF4w7FQwA26wojNCwOYAEhLjQM=

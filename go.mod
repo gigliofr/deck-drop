@@ -3,7 +3,7 @@ module github.com/gigliofr/deck-drop
 go 1.26.0
 
 require (
-	github.com/gigliofr/gokit v0.7.0
+	github.com/gigliofr/gokit v0.7.1
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/robfig/cron/v3 v3.0.1
 	go.mongodb.org/mongo-driver v1.17.10
