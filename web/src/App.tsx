@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
   Bell,
-  ExternalLink,
   Flame,
   Layers,
   PackageCheck,
@@ -24,6 +23,7 @@ import PriceChart from './components/PriceChart';
 import CardDetailModal from './components/CardDetailModal';
 import AlertModal, { type AlertDraft } from './components/AlertModal';
 import PreconView from './components/PreconView';
+import PriceLinks from './components/PriceLinks';
 
 const CHAT_ID_STORAGE_KEY = 'deckdrop_telegram_chat_id';
 
@@ -669,30 +669,7 @@ export default function App() {
                             className="px-4 py-3 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="inline-flex items-center gap-1.5">
-                              {it.cardmarket_uri ? (
-                                <a
-                                  href={it.cardmarket_uri}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:border-emerald-500/50"
-                                >
-                                  Cardmarket
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              ) : null}
-                              {it.scryfall_uri ? (
-                                <a
-                                  href={it.scryfall_uri}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:border-zinc-600"
-                                >
-                                  Scryfall
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              ) : null}
-                            </div>
+                            <PriceLinks name={it.name} scryfallUri={it.scryfall_uri} className="justify-end" />
                           </td>
                         </tr>
                       ))}
@@ -810,28 +787,7 @@ export default function App() {
                       </div>
 
                       <div className="mt-3 flex items-center gap-2">
-                        {card.cardmarket_uri && (
-                          <a
-                            href={card.cardmarket_uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-zinc-700"
-                          >
-                            Cardmarket
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                        {card.scryfall_uri && (
-                          <a
-                            href={card.scryfall_uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-700"
-                          >
-                            Scryfall
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
+                        <PriceLinks name={card.name} scryfallUri={card.scryfall_uri} className="flex-1" />
                         <button
                           type="button"
                           onClick={() =>

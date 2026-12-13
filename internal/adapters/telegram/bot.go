@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gigliofr/deck-drop/internal/application"
+	"github.com/gigliofr/deck-drop/internal/domain"
 	"github.com/gigliofr/gokit/httpx"
 	"github.com/gigliofr/gokit/notifyx"
 )
@@ -280,6 +281,9 @@ func (b *Bot) buildDipsReply(ctx context.Context) string {
 		)
 		if c.CardmarketURI != "" {
 			fmt.Fprintf(&sb, " · <a href=\"%s\">Cardmarket</a>", html.EscapeString(c.CardmarketURI))
+		}
+		if u := domain.CardTraderSearchURL(c.Name); u != "" {
+			fmt.Fprintf(&sb, " · <a href=\"%s\">CardTrader</a>", html.EscapeString(u))
 		}
 		if c.ScryfallURI != "" {
 			fmt.Fprintf(&sb, " · <a href=\"%s\">Scryfall</a>", html.EscapeString(c.ScryfallURI))
