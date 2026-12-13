@@ -281,6 +281,9 @@ func (b *Bot) buildDipsReply(ctx context.Context) string {
 		if c.CardmarketURI != "" {
 			fmt.Fprintf(&sb, " · <a href=\"%s\">Cardmarket</a>", html.EscapeString(c.CardmarketURI))
 		}
+		if c.ScryfallURI != "" {
+			fmt.Fprintf(&sb, " · <a href=\"%s\">Scryfall</a>", html.EscapeString(c.ScryfallURI))
+		}
 		sb.WriteString("\n")
 	}
 	return sb.String()

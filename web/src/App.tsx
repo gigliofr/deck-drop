@@ -669,17 +669,30 @@ export default function App() {
                             className="px-4 py-3 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {it.cardmarket_uri ? (
-                              <a
-                                href={it.cardmarket_uri}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:border-emerald-500/50"
-                              >
-                                Cardmarket
-                                <ExternalLink className="h-3 w-3" />
-                              </a>
-                            ) : null}
+                            <div className="inline-flex items-center gap-1.5">
+                              {it.cardmarket_uri ? (
+                                <a
+                                  href={it.cardmarket_uri}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:border-emerald-500/50"
+                                >
+                                  Cardmarket
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              ) : null}
+                              {it.scryfall_uri ? (
+                                <a
+                                  href={it.scryfall_uri}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:border-zinc-600"
+                                >
+                                  Scryfall
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              ) : null}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -805,6 +818,17 @@ export default function App() {
                             className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-zinc-700"
                           >
                             Cardmarket
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                        {card.scryfall_uri && (
+                          <a
+                            href={card.scryfall_uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-700"
+                          >
+                            Scryfall
                             <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
