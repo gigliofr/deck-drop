@@ -87,9 +87,6 @@ type rawCard struct {
 		EURFoil *string `json:"eur_foil"`
 		USD     *string `json:"usd"`
 	} `json:"prices"`
-	PurchaseURIs struct {
-		Cardmarket string `json:"cardmarket"`
-	} `json:"purchase_uris"`
 }
 
 // BulkClient scarica in streaming i Bulk Data di Scryfall con retry/backoff (pattern mana-wise).
@@ -386,7 +383,7 @@ func normalizeCard(rc *rawCard, now time.Time) (domain.Card, bool) {
 		ImageURI:        imgURI,
 		BackImageURI:    backImgURI,
 		ScryfallURI:     rc.ScryfallURI,
-		CardmarketURI:   rc.PurchaseURIs.Cardmarket,
+		CardmarketURI:   domain.CardmarketSearchURL(rc.Name),
 		ReleasedAt:      rc.ReleasedAt,
 		CurrentPrices: domain.CurrentPrices{
 			EUR:     eur,
