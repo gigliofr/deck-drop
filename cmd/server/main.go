@@ -95,6 +95,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	etlSvc := application.NewETLService(st, scryfall.NewBulkClient(cfg.ScryfallBulkURL), application.ETLOptions{
 		MinHistoryEUR: cfg.PriceHistoryMinEUR,
+		BatchSize:     cfg.ETLBatchSize,
+		BatchPause:    time.Duration(cfg.ETLBatchPauseMs) * time.Millisecond,
 		Logger:        log,
 		Ops:           ops,
 		OnComplete: func(etlCtx context.Context) error {

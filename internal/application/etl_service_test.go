@@ -167,3 +167,57 @@ func TestETLServiceStreamingFiltersStatsAndHook(t *testing.T) {
 		t.Fatalf("expected 2 JSONL.gz cards stored, got %+v", statusGZ)
 	}
 }
+
+func TestETLServicePausesBetweenBatches(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+
+	var pauses []time.Duration
+	etl := NewETLService(st, nil, ETLOptions{
+		MinHistoryEUR: 0.50,
+		BatchSize:     1,
+		BatchPause:    250 * time.Millisecond,
+		Now:           func() time.Time { return time.Date(2026, 12, 13, 4, 0, 0, 0, time.UTC) },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			pauses = append(pauses, d)
+			return nil
+		},
+	})
+
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"id":"card-` + string(rune('a'+i)) + `","oracle_id":"ora-` + string(rune('a'+i)) +
+			`","name":"Card ` + string(rune('A'+i)) + `","set":"tst","set_name":"Test","set_type":"expansion",` +
+			`"collector_number":"1","rarity":"rare","layout":"normal","digital":false,"prices":{"eur":"2.00"}}`)
+	}
+	b.WriteString("]")
+
+	status, err := etl.RunFromReader(ctx, strings.NewReader(b.String()), "2026-12-13T04:00:00Z")
+	if err != nil {
+		t.Fatalf("ETL failed: %v", err)
+	}
+	if status.CardsStored != 3 {
+		t.Fatalf("CardsStored = %d, want 3", status.CardsStored)
+	}
+	// 3 flush in ingestione (BatchSize=1) + 1 finale + 3 blocchi di statistiche.
+	if len(pauses) < 6 {
+		t.Fatalf("pause = %d, ne servono almeno 6 (una per batch)", len(pauses))
+	}
+	for _, d := range pauses {
+		if d != 250*time.Millisecond {
+			t.Fatalf("pausa %v, attesa 250ms", d)
+		}
+	}
+}
+
+func TestETLServicePauseHonoursCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := sleepCtx(ctx, time.Hour); err == nil {
+		t.Fatal("sleepCtx deve restituire errore con context cancellato")
+	}
+}

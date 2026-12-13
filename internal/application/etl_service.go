@@ -21,10 +21,15 @@ var ErrETLAlreadyRunning = errors.New("job ETL già in esecuzione")
 type ETLOptions struct {
 	MinHistoryEUR float64
 	BatchSize     int
-	Logger        *slog.Logger
-	Ops           *notifyx.Ops
-	OnComplete    func(ctx context.Context) error
-	Now           func() time.Time
+	// BatchPause è l'attesa tra un batch di scritture e il successivo: tiene basso il carico su Atlas
+	// (M0 è condiviso con le altre app) a costo di allungare un po' il job. 0 = nessuna pausa.
+	BatchPause time.Duration
+	// Sleep permette di sostituire l'attesa nei test; di default rispetta la cancellazione del context.
+	Sleep      func(ctx context.Context, d time.Duration) error
+	Logger     *slog.Logger
+	Ops        *notifyx.Ops
+	OnComplete func(ctx context.Context) error
+	Now        func() time.Time
 }
 
 // ETLService orchestra lo scaricamento in streaming di Scryfall Bulk Data,
@@ -49,6 +54,12 @@ func NewETLService(store domain.Store, client *scryfall.BulkClient, opts ETLOpti
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.BatchPause < 0 {
+		opts.BatchPause = 0
+	}
+	if opts.Sleep == nil {
+		opts.Sleep = sleepCtx
 	}
 	return &ETLService{
 		store:  store,
@@ -132,7 +143,7 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 			snapshotsWritten += len(histBatch)
 			histBatch = histBatch[:0]
 		}
-		return nil
+		return s.pause(ctx)
 	}
 
 	processed, stored, err := scryfall.StreamCards(ctx, r, start, func(card domain.Card) error {
@@ -166,7 +177,7 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 		var statsMap map[string]domain.CardStats
 		statsMap, err = s.store.PriceHistory().ComputeStats(ctx, currentPrices, since90d, since30d, since7d)
 		if err == nil {
-			err = s.store.Cards().UpdateStatsBatch(ctx, statsMap)
+			err = s.updateStatsThrottled(ctx, statsMap)
 		}
 	}
 
@@ -219,6 +230,42 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 	}
 
 	return finalStatus, nil
+}
+
+// updateStatsThrottled scrive le statistiche a blocchi di BatchSize con una pausa tra un blocco e l'altro.
+func (s *ETLService) updateStatsThrottled(ctx context.Context, stats map[string]domain.CardStats) error {
+	chunk := make(map[string]domain.CardStats, s.opts.BatchSize)
+	for id, st := range stats {
+		chunk[id] = st
+		if len(chunk) >= s.opts.BatchSize {
+			if err := s.store.Cards().UpdateStatsBatch(ctx, chunk); err != nil {
+				return err
+			}
+			clear(chunk)
+			if err := s.pause(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return s.store.Cards().UpdateStatsBatch(ctx, chunk)
+}
+
+func (s *ETLService) pause(ctx context.Context) error {
+	if s.opts.BatchPause <= 0 {
+		return nil
+	}
+	return s.opts.Sleep(ctx, s.opts.BatchPause)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 func (s *ETLService) reportFailure(stage string, err error) {

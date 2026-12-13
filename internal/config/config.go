@@ -25,6 +25,10 @@ type Config struct {
 	ScryfallBulkURL string
 	ETLCron         string
 	ETLRunOnStartup bool
+	// ETLBatchSize e ETLBatchPauseMs diluiscono le scritture dell'ETL su Atlas M0,
+	// che altrimenti satura il cluster e fa fallire i ping di /healthz (anche di altre app).
+	ETLBatchSize    int
+	ETLBatchPauseMs int
 
 	TelegramBotToken      string
 	TelegramBotUsername   string
@@ -80,6 +84,8 @@ func Load() Config {
 		ScryfallBulkURL:           envx.String("SCRYFALL_BULK_URL", "https://api.scryfall.com/bulk-data/default-cards"),
 		ETLCron:                   envx.String("ETL_CRON", "0 4 * * *"),
 		ETLRunOnStartup:           envx.Bool("ETL_RUN_ON_STARTUP", false),
+		ETLBatchSize:              envx.Int("ETL_BATCH_SIZE", 500),
+		ETLBatchPauseMs:           envx.Int("ETL_BATCH_PAUSE_MS", 250),
 		TelegramBotToken:          envx.String("TELEGRAM_BOT_TOKEN", ""),
 		TelegramBotUsername:       strings.TrimPrefix(envx.String("TELEGRAM_BOT_USERNAME", ""), "@"),
 		TelegramMode:              strings.ToLower(envx.String("TELEGRAM_MODE", "polling")),
