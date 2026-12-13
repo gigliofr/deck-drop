@@ -45,6 +45,9 @@ jobs:
         continue-on-error: ${{ env.STRICT_LINT != 'true' }}
         run: go vet ./...
 
+      - name: Vulnerabilità note (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   web:
     name: Web
     runs-on: ubuntu-latest
