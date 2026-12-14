@@ -16,3 +16,12 @@ func TestCardmarketSearchURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCardTraderSearchURL(t *testing.T) {
+	if got, want := CardTraderSearchURL("Delver of Secrets // Insectile Aberration"), "https://www.cardtrader.com/en/search?q=Delver+of+Secrets"; got != want {
+		t.Errorf("got %q, atteso %q", got, want)
+	}
+	if got := CardTraderSearchURL(" "); got != "" {
+		t.Errorf("nome vuoto: %q", got)
+	}
+}
