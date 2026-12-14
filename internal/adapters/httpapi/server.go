@@ -75,6 +75,22 @@ func NewServer(opts ServerOptions) *Server {
 }
 
 // Router restituisce l'http.Handler completo con middleware di sicurezza, log e rate limit.
+// contentSecurityPolicy limita ciò che la SPA può caricare: tutto dal sito
+// stesso, più le immagini delle carte servite da Scryfall. I link verso i
+// marketplace sono semplici <a> e non passano dalla CSP.
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self'; " +
+	"style-src 'self'; " +
+	"img-src 'self' data: https://cards.scryfall.io; " +
+	"font-src 'self' data:; " +
+	"connect-src 'self'; " +
+	"manifest-src 'self'; " +
+	"worker-src 'self'; " +
+	"frame-ancestors 'self'; " +
+	"base-uri 'self'; " +
+	"form-action 'self'; " +
+	"object-src 'none'"
+
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 
@@ -91,7 +107,11 @@ func (s *Server) Router() http.Handler {
 		AllowedOrigins: s.opts.CORSOrigins,
 		AllowedMethods: []string{"GET", "POST", "DELETE", "OPTIONS"},
 	}))
-	r.Use(mw.SecurityHeaders(mw.SecurityOptions{FrameOptions: "SAMEORIGIN"}))
+	r.Use(mw.SecurityHeaders(mw.SecurityOptions{
+		FrameOptions:          "SAMEORIGIN",
+		ContentSecurityPolicy: contentSecurityPolicy,
+		PermissionsPolicy:     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+	}))
 	if s.opts.Analytics != nil {
 		r.Use(s.opts.Analytics.Middleware)
 	}
