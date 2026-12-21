@@ -338,6 +338,17 @@ export default function AlertModal({
                       Now {formatEUR(al.last_known_price_eur)} · Target ≤{' '}
                       <span className="text-emerald-400">{formatEUR(al.target_price_eur)}</span>
                     </div>
+                    {al.missing_cards && al.missing_cards.length > 0 ? (
+                      <div className="mt-1 text-xs text-amber-300">
+                        Paused: no current price for {al.missing_cards.slice(0, 2).join(', ')}
+                        {al.missing_cards.length > 2 ? ` +${al.missing_cards.length - 2}` : ''}
+                      </div>
+                    ) : al.last_alerted_price_eur ? (
+                      <div className="mt-1 text-xs text-zinc-500">
+                        Alert sent at {formatEUR(al.last_alerted_price_eur)}. Next one if it drops
+                        another 10%.
+                      </div>
+                    ) : null}
                   </div>
                   <button
                     type="button"

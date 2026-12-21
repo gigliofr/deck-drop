@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	alertCooldown = 24 * time.Hour
 	// MaxAlertsPerChat e MaxAlertItems limitano abusi e spazio occupato sul cluster condiviso.
 	MaxAlertsPerChat = 30
 	MaxAlertItems    = 150
@@ -100,9 +99,12 @@ func (s *AlertService) Create(ctx context.Context, in CreateAlertInput) (*domain
 		return nil, fmt.Errorf("%w: elementi privi di oracle_id/scryfall_id", domain.ErrInvalidInput)
 	}
 
-	currentPrice, _, err := s.computeWatchlistsPrices(ctx, []domain.Watchlist{{Items: cleanedItems}})
+	priced, err := s.priceWatchlists(ctx, []domain.Watchlist{{Items: cleanedItems}})
 	if err != nil {
 		return nil, err
+	}
+	if missing := priced[0].missing; len(missing) > 0 {
+		return nil, fmt.Errorf("%w: nessun prezzo attuale per %s, l'alert non sarebbe affidabile", domain.ErrInvalidInput, listNames(missing))
 	}
 
 	wl := &domain.Watchlist{
@@ -111,7 +113,7 @@ func (s *AlertService) Create(ctx context.Context, in CreateAlertInput) (*domain
 		Name:              name,
 		TargetPriceEUR:    domain.RoundEUR(in.TargetPriceEUR),
 		Items:             cleanedItems,
-		LastKnownPriceEUR: currentPrice[0],
+		LastKnownPriceEUR: priced[0].totalEUR,
 		Active:            true,
 		CreatedAt:         s.now().UTC(),
 	}
@@ -137,8 +139,8 @@ func (s *AlertService) Delete(ctx context.Context, chatID, id string) error {
 	return s.store.Watchlists().Delete(ctx, chatID, id)
 }
 
-// EvaluateAll valuta tutti gli alert attivi (invocato subito dopo l'ETL giornaliero Scryfall)
-// rispettando il cooldown di 24h per singola watchlist.
+// EvaluateAll valuta tutti gli alert attivi (invocato subito dopo l'ETL giornaliero Scryfall).
+// Quando avvisare lo decide domain.Watchlist.Evaluate.
 func (s *AlertService) EvaluateAll(ctx context.Context) (evaluated int, triggered int, err error) {
 	watchlists, err := s.store.Watchlists().ListActive(ctx)
 	if err != nil {
@@ -148,122 +150,135 @@ func (s *AlertService) EvaluateAll(ctx context.Context) (evaluated int, triggere
 		return 0, 0, nil
 	}
 
-	prices, links, err := s.computeWatchlistsPrices(ctx, watchlists)
+	priced, err := s.priceWatchlists(ctx, watchlists)
 	if err != nil {
 		return 0, 0, err
 	}
 
 	now := s.now().UTC()
+	paused := 0
 	for i, wl := range watchlists {
 		evaluated++
-		currEUR := prices[i]
-		if currEUR <= 0 {
-			continue
-		}
+		p := priced[i]
 
-		cooldownActive := wl.LastAlertedAt != nil && now.Sub(*wl.LastAlertedAt) < alertCooldown
-		shouldAlert := currEUR <= wl.TargetPriceEUR && !cooldownActive
-
-		var alertedAt *time.Time
-		if shouldAlert && s.sender != nil {
-			msg := formatAlertMessage(wl, currEUR, links[i], s.publicURL)
-			if sendErr := s.sender.SendMessage(ctx, wl.TelegramChatID, msg); sendErr != nil {
-				s.logger.Warn("invio alert Telegram fallito", "watchlist_id", wl.ID, "err", sendErr)
-			} else {
-				alertedAt = &now
+		var next domain.WatchlistEvaluation
+		if len(p.missing) > 0 {
+			// Un totale parziale sembrerebbe un ribasso: si mette in pausa senza toccare il resto dello stato.
+			paused++
+			next = domain.WatchlistEvaluation{
+				LastKnownPriceEUR: wl.LastKnownPriceEUR, LastAlertedAt: wl.LastAlertedAt,
+				LastAlertedPriceEUR: wl.LastAlertedPriceEUR, MissingCards: p.missing,
+			}
+		} else {
+			var notify bool
+			notify, next = wl.Evaluate(p.totalEUR, now)
+			if notify {
+				if s.sender == nil {
+					continue
+				}
+				if sendErr := s.sender.SendMessage(ctx, wl.TelegramChatID, formatAlertMessage(wl, p.totalEUR, p.link, s.publicURL)); sendErr != nil {
+					// Stato invariato: si riprova alla prossima valutazione.
+					s.logger.Warn("invio alert Telegram fallito", "watchlist_id", wl.ID, "err", sendErr)
+					continue
+				}
 				triggered++
 			}
 		}
 
-		if updErr := s.store.Watchlists().UpdateEvaluation(ctx, wl.ID, currEUR, alertedAt); updErr != nil {
+		if updErr := s.store.Watchlists().UpdateEvaluation(ctx, wl.ID, next); updErr != nil {
 			s.logger.Warn("aggiornamento stato watchlist fallito", "watchlist_id", wl.ID, "err", updErr)
 		}
 	}
 
-	s.logger.Info("valutazione alert completata", "evaluated", evaluated, "triggered", triggered)
+	s.logger.Info("valutazione alert completata", "evaluated", evaluated, "triggered", triggered, "paused", paused)
 	return evaluated, triggered, nil
 }
 
-func (s *AlertService) computeWatchlistsPrices(ctx context.Context, wls []domain.Watchlist) ([]float64, []string, error) {
-	sidSet := make(map[string]bool)
-	oidSet := make(map[string]bool)
-	var sids, oids []string
+type pricedWatchlist struct {
+	totalEUR float64
+	link     string
+	// missing elenca le carte senza prezzo attuale: se non è vuoto il totale è parziale.
+	missing []string
+}
 
+func (s *AlertService) priceWatchlists(ctx context.Context, wls []domain.Watchlist) ([]pricedWatchlist, error) {
+	since, err := freshSince(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+
+	var sids, oids []string
+	seen := make(map[string]bool)
 	for _, wl := range wls {
 		for _, it := range wl.Items {
-			if it.ScryfallID != "" && !sidSet[it.ScryfallID] {
-				sidSet[it.ScryfallID] = true
-				sids = append(sids, it.ScryfallID)
-			}
-			if it.OracleID != "" && !oidSet[it.OracleID] {
-				oidSet[it.OracleID] = true
+			switch {
+			case it.ScryfallID != "":
+				if !seen[it.ScryfallID] {
+					seen[it.ScryfallID] = true
+					sids = append(sids, it.ScryfallID)
+				}
+			case !seen[it.OracleID]:
+				seen[it.OracleID] = true
 				oids = append(oids, it.OracleID)
 			}
 		}
 	}
 
-	bySID := make(map[string]domain.Card, len(sids))
+	printings := make(map[string][]domain.Card, len(sids)+len(oids))
 	if len(sids) > 0 {
 		cards, err := s.store.Cards().GetByScryfallIDs(ctx, sids)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		for _, c := range cards {
-			bySID[c.ID] = c
+		for _, c := range onlyFresh(cards, since) {
+			printings[c.ID] = []domain.Card{c}
 		}
 	}
-
-	cheapestByOID := make(map[string]domain.Card, len(oids))
 	if len(oids) > 0 {
 		cards, err := s.store.Cards().GetByOracleIDs(ctx, oids)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		grouped := make(map[string][]domain.Card)
-		for _, c := range cards {
-			grouped[c.OracleID] = append(grouped[c.OracleID], c)
-		}
-		for oid, list := range grouped {
-			domain.SortPrintingsCheapestFirst(list)
-			if len(list) > 0 {
-				cheapestByOID[oid] = list[0]
-			}
+		for _, c := range onlyFresh(cards, since) {
+			printings[c.OracleID] = append(printings[c.OracleID], c)
 		}
 	}
 
-	totals := make([]float64, len(wls))
-	primaryLink := make([]string, len(wls))
-
+	out := make([]pricedWatchlist, len(wls))
 	for i, wl := range wls {
 		var sum float64
 		for _, it := range wl.Items {
-			qty := it.Quantity
-			if qty <= 0 {
-				qty = 1
+			// Per una stampa precisa non si ripiega sulla più economica: sembrerebbe un crollo di prezzo.
+			key := it.ScryfallID
+			if key == "" {
+				key = it.OracleID
 			}
-			var card domain.Card
-			var found bool
-			if it.ScryfallID != "" {
-				card, found = bySID[it.ScryfallID]
-			}
-			if !found && it.OracleID != "" {
-				card, found = cheapestByOID[it.OracleID]
-			}
-			if !found {
+			card, price, ok := domain.CheapestPrice(printings[key], it.IsFoil)
+			if !ok {
+				name := it.CardName
+				if name == "" {
+					name = wl.Name
+				}
+				out[i].missing = append(out[i].missing, name)
 				continue
 			}
-			price := card.CurrentPrices.EUR
-			if price <= 0 {
-				price = card.CurrentPrices.EURFoil
-			}
-			sum += price * float64(qty)
-			if primaryLink[i] == "" && card.CardmarketURI != "" {
-				primaryLink[i] = card.CardmarketURI
+			sum += price * float64(max(it.Quantity, 1))
+			if out[i].link == "" {
+				out[i].link = card.CardmarketURI
 			}
 		}
-		totals[i] = domain.RoundEUR(sum)
+		out[i].totalEUR = domain.RoundEUR(sum)
 	}
-	return totals, primaryLink, nil
+	return out, nil
+}
+
+// listNames abbrevia un elenco di carte per un messaggio.
+func listNames(names []string) string {
+	const shown = 3
+	if len(names) <= shown {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s e altre %d", strings.Join(names[:shown], ", "), len(names)-shown)
 }
 
 func formatAlertMessage(wl domain.Watchlist, currentEUR float64, cardmarketURI, publicURL string) string {
@@ -285,5 +300,6 @@ func formatAlertMessage(wl domain.Watchlist, currentEUR float64, cardmarketURI, 
 	} else if publicURL != "" {
 		fmt.Fprintf(&b, "\n🔗 <a href=\"%s\">Apri DeckDrop</a>", html.EscapeString(publicURL))
 	}
+	fmt.Fprintf(&b, "\n\nTi riavviso solo se cala di un altro %.0f%%, o se risale sopra la soglia e poi scende di nuovo.", domain.AlertRepeatDropPct)
 	return b.String()
 }

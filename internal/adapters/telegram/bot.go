@@ -346,6 +346,9 @@ func (b *Bot) buildStatusReply(ctx context.Context, chatID string) string {
 			wl.LastKnownPriceEUR,
 			wl.TargetPriceEUR,
 		)
+		if n := len(wl.MissingCards); n > 0 {
+			fmt.Fprintf(&sb, "   ⏸ In pausa: nessun prezzo attuale per %s\n", html.EscapeString(wl.MissingCards[0]))
+		}
 	}
 	return sb.String()
 }

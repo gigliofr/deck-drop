@@ -74,7 +74,7 @@ func TestDipFilterRules(t *testing.T) {
 		ReleasedAt: "2020-01-01", UpdatedAt: dipsNow, CurrentPrices: CurrentPrices{EUR: 5},
 		Stats: CardStats{DropPct7d: -20, DropPct30d: -12, IsCheapest: true},
 	}
-	f := DipFilter{MaxDropPct: -15, Now: dipsNow, PricedAfter: dipsNow.Add(-DipMaxPriceAge)}.Normalized()
+	f := DipFilter{MaxDropPct: -15, Now: dipsNow, PricedAfter: dipsNow.Add(-MaxPriceAge)}.Normalized()
 	cases := []struct {
 		name string
 		edit func(*Card)

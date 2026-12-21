@@ -354,18 +354,17 @@ func (r *memWatchlists) ListActive(_ context.Context) ([]domain.Watchlist, error
 	return out, nil
 }
 
-func (r *memWatchlists) UpdateEvaluation(_ context.Context, id string, lastKnownPrice float64, alertedAt *time.Time) error {
+func (r *memWatchlists) UpdateEvaluation(_ context.Context, id string, ev domain.WatchlistEvaluation) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	wl, ok := r.s.watchlists[id]
 	if !ok {
 		return domain.ErrNotFound
 	}
-	wl.LastKnownPriceEUR = lastKnownPrice
-	if alertedAt != nil {
-		t := *alertedAt
-		wl.LastAlertedAt = &t
-	}
+	wl.LastKnownPriceEUR = ev.LastKnownPriceEUR
+	wl.LastAlertedAt = ev.LastAlertedAt
+	wl.LastAlertedPriceEUR = ev.LastAlertedPriceEUR
+	wl.MissingCards = ev.MissingCards
 	r.s.watchlists[id] = wl
 	return nil
 }

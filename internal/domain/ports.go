@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"time"
 
 	"github.com/gigliofr/gokit/authx/onetime"
 )
@@ -38,7 +37,7 @@ type WatchlistRepository interface {
 	GetByID(ctx context.Context, id string) (*Watchlist, error)
 	ListByChatID(ctx context.Context, chatID string) ([]Watchlist, error)
 	ListActive(ctx context.Context) ([]Watchlist, error)
-	UpdateEvaluation(ctx context.Context, id string, lastKnownPrice float64, alertedAt *time.Time) error
+	UpdateEvaluation(ctx context.Context, id string, ev WatchlistEvaluation) error
 	// Delete rimuove un alert solo se appartiene a chatID; altrimenti restituisce ErrNotFound.
 	Delete(ctx context.Context, chatID, id string) error
 }

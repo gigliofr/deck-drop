@@ -130,6 +130,8 @@ type WatchlistItem struct {
 	SetCode         string `bson:"set_code,omitempty" json:"set_code,omitempty"`
 	CollectorNumber string `bson:"collector_number,omitempty" json:"collector_number,omitempty"`
 	Quantity        int    `bson:"quantity" json:"quantity"`
+	// IsFoil: si sorveglia il prezzo foil, lo stesso usato nel totale mostrato all'utente.
+	IsFoil bool `bson:"is_foil,omitempty" json:"is_foil,omitempty"`
 }
 
 // Watchlist rappresenta una soglia di prezzo monitorata da un utente Telegram.
@@ -142,8 +144,12 @@ type Watchlist struct {
 	Items             []WatchlistItem `bson:"items" json:"items"`
 	LastKnownPriceEUR float64         `bson:"last_known_price_eur" json:"last_known_price_eur"`
 	LastAlertedAt     *time.Time      `bson:"last_alerted_at,omitempty" json:"last_alerted_at,omitempty"`
-	Active            bool            `bson:"active" json:"active"`
-	CreatedAt         time.Time       `bson:"created_at" json:"created_at"`
+	// LastAlertedPriceEUR è il prezzo dell'ultimo avviso inviato; 0 = l'alert è pronto ad avvisare.
+	LastAlertedPriceEUR float64 `bson:"last_alerted_price_eur,omitempty" json:"last_alerted_price_eur,omitempty"`
+	// MissingCards elenca le carte senza un prezzo attuale: finché ce ne sono l'alert è in pausa.
+	MissingCards []string  `bson:"missing_cards,omitempty" json:"missing_cards,omitempty"`
+	Active       bool      `bson:"active" json:"active"`
+	CreatedAt    time.Time `bson:"created_at" json:"created_at"`
 }
 
 // ReferencePrice è il prezzo EUR di oggi di una stampa, con la finitura a cui si riferisce.

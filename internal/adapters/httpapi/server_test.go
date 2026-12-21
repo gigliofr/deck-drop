@@ -126,7 +126,7 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 		t.Fatalf("analyze expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 4. POST /api/v1/alerts + EvaluateAll (con verifica cooldown 24h)
+	// 4. POST /api/v1/alerts + EvaluateAll (un solo avviso per lo stesso prezzo)
 	cookie := connectChat(t, router, st, "998877")
 	alertBody := `{"type":"card","name":"Sheoldred, the Apocalypse","target_price_eur":50.00,"items":[{"oracle_id":"ora-sheoldred","quantity":1}]}`
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/alerts", bytes.NewBufferString(alertBody))
@@ -144,10 +144,10 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 	if err != nil || evalCount != 1 || trigCount != 1 {
 		t.Fatalf("expected 1 evaluated / 1 triggered, got eval=%d trig=%d err=%v", evalCount, trigCount, err)
 	}
-	// Seconda valutazione immediata: deve scattare il cooldown 24h (0 notifiche duplicate)
+	// Seconda valutazione allo stesso prezzo: nessun avviso duplicato
 	_, trigCount2, _ := alertSvc.EvaluateAll(ctx)
 	if trigCount2 != 0 {
-		t.Fatalf("expected 0 triggered due to 24h cooldown, got %d", trigCount2)
+		t.Fatalf("expected 0 duplicate notifications, got %d", trigCount2)
 	}
 
 	// 5. Webhook Telegram /start e /status

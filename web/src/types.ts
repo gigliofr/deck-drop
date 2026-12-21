@@ -74,6 +74,7 @@ export interface WatchlistItem {
   set_code?: string;
   collector_number?: string;
   quantity: number;
+  is_foil?: boolean;
 }
 
 export interface DeckLineBreakdown {
@@ -121,6 +122,8 @@ export interface Watchlist {
   items: WatchlistItem[];
   last_known_price_eur: number;
   last_alerted_at?: string;
+  last_alerted_price_eur?: number;
+  missing_cards?: string[];
   active: boolean;
   created_at: string;
 }

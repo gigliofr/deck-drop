@@ -114,7 +114,7 @@ export default function PreconView({ onSelectCard }: PreconViewProps) {
       {showCalc && (
         <div className="grid gap-6 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 lg:grid-cols-12">
           <form onSubmit={handleEvaluateCustom} className="space-y-3.5 lg:col-span-6">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-medium text-zinc-400">
                   Precon / Box Title
@@ -234,7 +234,7 @@ export default function PreconView({ onSelectCard }: PreconViewProps) {
           {shown.length === 0 && (
             <p className="py-8 text-center text-sm text-zinc-400">No precon matches your search.</p>
           )}
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {shown.slice(0, visible).map((p) => (
               <PreconCard key={p.id} precon={p} onSelectCard={onSelectCard} askPrice />
             ))}
