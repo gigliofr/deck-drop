@@ -13,7 +13,9 @@ func RoundEUR(v float64) float64 {
 
 // CalculateCardStats calcola avg_30d_eur, min_90d_eur, max_90d_eur, drop_pct_7d e drop_pct_30d
 // partendo dal prezzo attuale e dalla serie storica ordinata o non ordinata di una stampa.
-func CalculateCardStats(currentEUR float64, points []PricePoint, since90d, since30d, since7d string) CardStats {
+// Confronta sempre la stessa finitura del prezzo attuale: mescolare foil e non foil creerebbe cali o rialzi finti.
+func CalculateCardStats(current ReferencePrice, points []PricePoint, since90d, since30d, since7d string) CardStats {
+	currentEUR := current.EUR
 	var (
 		sum30   float64
 		count30 int
@@ -38,7 +40,7 @@ func CalculateCardStats(currentEUR float64, points []PricePoint, since90d, since
 
 	for _, p := range points {
 		price := p.EUR
-		if price <= 0 {
+		if current.Foil {
 			price = p.EURFoil
 		}
 		if price <= 0 {

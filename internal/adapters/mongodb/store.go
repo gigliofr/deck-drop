@@ -69,7 +69,12 @@ func New(ctx context.Context, client *mongo.Client, dbName string, retentionDays
 			{Keys: bson.D{{Key: "name_lower", Value: 1}}},
 			{Keys: bson.D{{Key: "front_name_lower", Value: 1}}, Options: options.Index().SetSparse(true)},
 			{Keys: bson.D{{Key: "set_code", Value: 1}, {Key: "collector_number", Value: 1}}},
-			{Keys: bson.D{{Key: "stats.drop_pct_7d", Value: 1}, {Key: "current_prices.eur", Value: -1}}},
+			{
+				// Radar dei cali: indicizza solo la stampa più economica di ogni carta.
+				Keys: bson.D{{Key: "stats.is_cheapest", Value: 1}, {Key: "stats.drop_pct_7d", Value: 1}, {Key: "current_prices.eur", Value: -1}},
+				Options: options.Index().SetName("idx_dips_cheapest").
+					SetPartialFilterExpression(bson.M{"stats.is_cheapest": true}),
+			},
 		},
 		collPriceHistory: {
 			{
@@ -382,60 +387,42 @@ func (r *cardRepo) SearchAutocomplete(ctx context.Context, query string, limit i
 	return domain.GroupCardsForSearch(matched, q, limit), nil
 }
 
+// ListTopDips traduce in query DipFilter.Matches: le due versioni devono restare equivalenti.
 func (r *cardRepo) ListTopDips(ctx context.Context, filter domain.DipFilter) ([]domain.Card, error) {
-	minPrice := filter.MinPrice
-	if minPrice <= 0 {
-		minPrice = 2.0
-	}
-	limit := filter.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-	maxDrop := filter.MaxDropPct
-	if maxDrop >= 0 {
-		maxDrop = -0.01 // qualsiasi ribasso effettivo
-	}
-
-	q := bson.M{
-		"current_prices.eur": bson.M{"$gte": minPrice},
-		"stats.drop_pct_7d":  bson.M{"$lte": maxDrop},
-	}
-	if len(filter.Rarities) > 0 {
-		q["rarity"] = bson.M{"$in": filter.Rarities}
-	}
-
+	filter = filter.Normalized()
 	opts := options.Find().
 		SetSort(bson.D{{Key: "stats.drop_pct_7d", Value: 1}, {Key: "current_prices.eur", Value: -1}}).
-		SetLimit(int64(limit * 3)) // sovra-campioniamo per deduplicare eventuali ristampe identiche
+		SetLimit(int64(filter.Limit))
 
-	cur, err := r.coll.Find(ctx, q, opts)
+	cur, err := r.coll.Find(ctx, dipQuery(filter), opts)
 	if err != nil {
 		return nil, err
 	}
 	defer cur.Close(ctx)
 
-	var raw []domain.Card
-	if err := cur.All(ctx, &raw); err != nil {
+	out := make([]domain.Card, 0, filter.Limit)
+	if err := cur.All(ctx, &out); err != nil {
 		return nil, err
 	}
-
-	seenOracle := make(map[string]bool, limit)
-	out := make([]domain.Card, 0, limit)
-	for _, c := range raw {
-		key := c.OracleID
-		if key == "" {
-			key = c.ID
-		}
-		if seenOracle[key] {
-			continue
-		}
-		seenOracle[key] = true
-		out = append(out, c)
-		if len(out) >= limit {
-			break
-		}
-	}
 	return out, nil
+}
+
+func dipQuery(f domain.DipFilter) bson.M {
+	q := bson.M{
+		"stats.is_cheapest":  true,
+		"stats.drop_pct_7d":  bson.M{"$lte": f.MaxDropPct},
+		"current_prices.eur": bson.M{"$gte": f.MinPrice},
+	}
+	if !f.PricedAfter.IsZero() {
+		q["updated_at"] = bson.M{"$gte": f.PricedAfter}
+	}
+	if f.Recent {
+		q["released_at"] = bson.M{"$gt": f.ReleaseCutoff()}
+	} else {
+		q["released_at"] = bson.M{"$lte": f.ReleaseCutoff()}
+		q["stats.drop_pct_30d"] = bson.M{"$lte": f.MaxBelowAvgPct()}
+	}
+	return q
 }
 
 func (r *cardRepo) Count(ctx context.Context) (int64, error) {
@@ -518,7 +505,7 @@ func (r *priceHistoryRepo) GetByScryfallIDs(ctx context.Context, scryfallIDs []s
 
 // ComputeStats legge in streaming price_history ordinato per sid (sfruttando l'indice uniq_sid_date)
 // così da accumulare in RAM una sola carta alla volta (< 5 MB di allocazioni anche su milioni di punti).
-func (r *priceHistoryRepo) ComputeStats(ctx context.Context, currentPrices map[string]float64, since90d, since30d, since7d string) (map[string]domain.CardStats, error) {
+func (r *priceHistoryRepo) ComputeStats(ctx context.Context, currentPrices map[string]domain.ReferencePrice, since90d, since30d, since7d string) (map[string]domain.CardStats, error) {
 	result := make(map[string]domain.CardStats, len(currentPrices))
 	if len(currentPrices) == 0 {
 		return result, nil
@@ -568,7 +555,7 @@ func (r *priceHistoryRepo) ComputeStats(ctx context.Context, currentPrices map[s
 
 	// Carte con prezzo attuale ma senza punti storici precedenti (es. primo giorno o < soglia storico).
 	for sid, curr := range currentPrices {
-		if _, computed := result[sid]; !computed && curr > 0 {
+		if _, computed := result[sid]; !computed && curr.EUR > 0 {
 			result[sid] = domain.CalculateCardStats(curr, nil, since90d, since30d, since7d)
 		}
 	}

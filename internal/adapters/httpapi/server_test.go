@@ -49,7 +49,7 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 			ID: "sheoldred-dmu", OracleID: "ora-sheoldred", Name: "Sheoldred, the Apocalypse",
 			SetCode: "dmu", SetName: "Dominaria United", CollectorNumber: "107", Rarity: "mythic",
 			CurrentPrices: domain.CurrentPrices{EUR: 49.00},
-			Stats:         domain.CardStats{Avg30dEUR: 62.00, Min90dEUR: 49.00, Max90dEUR: 70.00, DropPct7d: -20.97},
+			Stats:         domain.CardStats{Avg30dEUR: 62.00, Min90dEUR: 49.00, Max90dEUR: 70.00, DropPct7d: -20.97, DropPct30d: -20.97, IsCheapest: true},
 			UpdatedAt:     now,
 		},
 		{

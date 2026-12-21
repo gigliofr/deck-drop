@@ -126,7 +126,8 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 
 	cardBatch := make([]domain.Card, 0, s.opts.BatchSize)
 	histBatch := make([]domain.PricePoint, 0, s.opts.BatchSize)
-	currentPrices := make(map[string]float64, 65000)
+	currentPrices := make(map[string]domain.ReferencePrice, 65000)
+	cheapest := domain.NewCheapestTracker()
 	snapshotsWritten := 0
 
 	flushBatches := func() error {
@@ -147,8 +148,8 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 	}
 
 	processed, stored, err := scryfall.StreamCards(ctx, r, start, func(card domain.Card) error {
-		effPrice := card.EffectiveEUR()
-		currentPrices[card.ID] = effPrice
+		currentPrices[card.ID] = card.ReferencePrice()
+		cheapest.Add(card)
 		cardBatch = append(cardBatch, card)
 
 		// Salva snapshot storico solo per carte con prezzo >= soglia (default €0.50) per tutelare i 512 MB di Atlas M0.
@@ -177,6 +178,7 @@ func (s *ETLService) RunFromReader(ctx context.Context, r io.Reader, sourceUpdat
 		var statsMap map[string]domain.CardStats
 		statsMap, err = s.store.PriceHistory().ComputeStats(ctx, currentPrices, since90d, since30d, since7d)
 		if err == nil {
+			cheapest.Mark(statsMap)
 			err = s.updateStatsThrottled(ctx, statsMap)
 		}
 	}

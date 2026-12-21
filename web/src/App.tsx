@@ -83,6 +83,7 @@ export default function App() {
   const [loadingDips, setLoadingDips] = useState(false);
   const [minDipPrice, setMinDipPrice] = useState(2.0);
   const [strictDipOnly, setStrictDipOnly] = useState(true);
+  const [dipView, setDipView] = useState<'established' | 'recent'>('established');
 
   // Modals
   const [selectedOracleId, setSelectedOracleId] = useState<string | null>(null);
@@ -141,13 +142,18 @@ export default function App() {
   // Load Price Dips when opening /dips or changing filters
   useEffect(() => {
     if (activeTab !== 'dips') return;
+    // Una risposta lenta della vista precedente non deve sovrascrivere quella attuale.
+    let stale = false;
     setLoadingDips(true);
     api
-      .listDips(minDipPrice, strictDipOnly ? -15.0 : -0.01, 36)
-      .then(setDips)
-      .catch(() => setDips([]))
-      .finally(() => setLoadingDips(false));
-  }, [activeTab, minDipPrice, strictDipOnly]);
+      .listDips(minDipPrice, strictDipOnly ? -15.0 : -0.01, 36, dipView)
+      .then((items) => !stale && setDips(items))
+      .catch(() => !stale && setDips([]))
+      .finally(() => !stale && setLoadingDips(false));
+    return () => {
+      stale = true;
+    };
+  }, [activeTab, minDipPrice, strictDipOnly, dipView]);
 
   const handleAnalyze = async (modeOverride?: PricingMode) => {
     const mode = modeOverride || pricingMode;
@@ -675,12 +681,35 @@ export default function App() {
                   Price Anomaly & Weekly Dip Radar
                 </h1>
                 <p className="mt-1 text-sm text-zinc-400">
-                  Playable singles (&gt; €2.00) with the steepest Cardmarket EUR drops over the last
-                  7 days.
+                  {dipView === 'established'
+                    ? 'The cheapest printing of each card, down this week and at least 10% below its 30-day average. Releases younger than 60 days are listed separately.'
+                    : 'Cards released in the last 60 days. Prices usually keep falling after launch, so waiting often pays off.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+                  {(
+                    [
+                      ['established', 'Real Dips'],
+                      ['recent', 'New Releases'],
+                    ] as const
+                  ).map(([view, label]) => (
+                    <button
+                      key={view}
+                      type="button"
+                      aria-pressed={dipView === view}
+                      onClick={() => setDipView(view)}
+                      className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        dipView === view
+                          ? 'bg-zinc-800 text-emerald-400'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <select
                   value={minDipPrice}
                   onChange={(e) => setMinDipPrice(Number(e.target.value))}

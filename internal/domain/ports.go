@@ -29,7 +29,7 @@ type PriceHistoryRepository interface {
 	UpsertDailyBatch(ctx context.Context, points []PricePoint) error
 	GetByOracleID(ctx context.Context, oracleID string, sinceDate string) ([]PricePoint, error)
 	GetByScryfallIDs(ctx context.Context, scryfallIDs []string, sinceDate string) (map[string][]PricePoint, error)
-	ComputeStats(ctx context.Context, currentPrices map[string]float64, since90d, since30d, since7d string) (map[string]CardStats, error)
+	ComputeStats(ctx context.Context, currentPrices map[string]ReferencePrice, since90d, since30d, since7d string) (map[string]CardStats, error)
 }
 
 // WatchlistRepository gestisce gli alert di prezzo collegati a chat Telegram.

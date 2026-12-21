@@ -100,17 +100,23 @@ func (s *CardService) GetByOracleID(ctx context.Context, oracleID string) (*Card
 	}, nil
 }
 
-// ListDips restituisce i migliori cali settimanali (Price Anomaly & Dip Radar).
-func (s *CardService) ListDips(ctx context.Context, minPrice float64, maxDropPct float64, limit int) ([]domain.Card, error) {
-	if minPrice <= 0 {
-		minPrice = 2.0
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-	return s.store.Cards().ListTopDips(ctx, domain.DipFilter{
+// ListDips restituisce i cali di prezzo utili a chi compra (vedi domain.DipFilter).
+// Con recent = true elenca invece gli assestamenti delle uscite più recenti.
+func (s *CardService) ListDips(ctx context.Context, minPrice, maxDropPct float64, limit int, recent bool) ([]domain.Card, error) {
+	filter := domain.DipFilter{
 		MinPrice:   minPrice,
 		MaxDropPct: maxDropPct,
 		Limit:      limit,
-	})
+		Recent:     recent,
+		Now:        s.now(),
+	}
+	// Si parte dall'ultimo ETL riuscito e non da adesso: se l'ETL salta un giorno il radar non si svuota.
+	st, err := s.store.SystemState().GetETLStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if st.LastSuccessAt != nil {
+		filter.PricedAfter = st.LastSuccessAt.Add(-domain.DipMaxPriceAge)
+	}
+	return s.store.Cards().ListTopDips(ctx, filter)
 }
