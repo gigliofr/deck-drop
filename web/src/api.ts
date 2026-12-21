@@ -52,9 +52,14 @@ export const api = {
   getCardDetail: (oracleId: string) =>
     request<CardDetailResponse>(`/api/v1/cards/${encodeURIComponent(oracleId)}`),
 
-  listDips: async (minPrice = 2.0, maxDrop = -15.0, limit = 30): Promise<Card[]> => {
+  listDips: async (
+    minPrice = 2.0,
+    maxDrop = -15.0,
+    limit = 30,
+    view: 'established' | 'recent' = 'established'
+  ): Promise<Card[]> => {
     const res = await request<{ items: Card[] }>(
-      `/api/v1/market/dips?min_price=${minPrice}&max_drop=${maxDrop}&limit=${limit}`
+      `/api/v1/market/dips?min_price=${minPrice}&max_drop=${maxDrop}&limit=${limit}&view=${view}`
     );
     return res.items || [];
   },

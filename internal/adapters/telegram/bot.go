@@ -283,20 +283,20 @@ func (b *Bot) buildDipsReply(ctx context.Context) string {
 	if b.cardSvc == nil {
 		return "Servizio prezzi temporaneamente non disponibile."
 	}
-	dips, err := b.cardSvc.ListDips(ctx, 2.0, -15.0, 5)
+	dips, err := b.cardSvc.ListDips(ctx, 2.0, -15.0, 5, false)
 	if err != nil {
 		return "Errore nel recupero dei cali di prezzo."
 	}
 	if len(dips) == 0 {
 		// Fallback a qualsiasi calo settimanale disponibile se nessuna carta supera -15%.
-		dips, _ = b.cardSvc.ListDips(ctx, 2.0, -0.01, 5)
+		dips, _ = b.cardSvc.ListDips(ctx, 2.0, -0.01, 5, false)
 	}
 	if len(dips) == 0 {
 		return "📊 Nessun calo rilevante sopra €2.00 registrato oggi. Riprova dopo il prossimo aggiornamento Scryfall!"
 	}
 
 	var sb strings.Builder
-	sb.WriteString("📉 <b>Top 5 Price Dips di oggi (EUR):</b>\n\n")
+	sb.WriteString("📉 <b>Top 5 Price Dips di oggi (EUR):</b>\nSolo la stampa più economica di ogni carta, uscite recenti escluse.\n\n")
 	for i, c := range dips {
 		fmt.Fprintf(&sb, "%d. <b>%s</b> (%s) — <b>€%.2f</b> (<b>%.1f%%</b> · media 30g €%.2f)",
 			i+1,

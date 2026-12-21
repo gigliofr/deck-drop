@@ -186,58 +186,24 @@ func (r *memCards) SearchAutocomplete(_ context.Context, query string, limit int
 }
 
 func (r *memCards) ListTopDips(_ context.Context, filter domain.DipFilter) ([]domain.Card, error) {
-	minPrice := filter.MinPrice
-	if minPrice <= 0 {
-		minPrice = 2.0
-	}
-	limit := filter.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-	maxDrop := filter.MaxDropPct
-	if maxDrop >= 0 {
-		maxDrop = -0.01
-	}
-	raritySet := make(map[string]bool, len(filter.Rarities))
-	for _, rar := range filter.Rarities {
-		raritySet[strings.ToLower(rar)] = true
-	}
-
+	filter = filter.Normalized()
 	r.s.mu.RLock()
-	var candidates []domain.Card
+	out := make([]domain.Card, 0, filter.Limit)
 	for _, c := range r.s.cards {
-		if c.CurrentPrices.EUR < minPrice || c.Stats.DropPct7d > maxDrop {
-			continue
+		if filter.Matches(c) {
+			out = append(out, c)
 		}
-		if len(raritySet) > 0 && !raritySet[strings.ToLower(c.Rarity)] {
-			continue
-		}
-		candidates = append(candidates, c)
 	}
 	r.s.mu.RUnlock()
 
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].Stats.DropPct7d != candidates[j].Stats.DropPct7d {
-			return candidates[i].Stats.DropPct7d < candidates[j].Stats.DropPct7d
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Stats.DropPct7d != out[j].Stats.DropPct7d {
+			return out[i].Stats.DropPct7d < out[j].Stats.DropPct7d
 		}
-		return candidates[i].CurrentPrices.EUR > candidates[j].CurrentPrices.EUR
+		return out[i].CurrentPrices.EUR > out[j].CurrentPrices.EUR
 	})
-
-	seenOracle := make(map[string]bool, limit)
-	out := make([]domain.Card, 0, limit)
-	for _, c := range candidates {
-		key := c.OracleID
-		if key == "" {
-			key = c.ID
-		}
-		if seenOracle[key] {
-			continue
-		}
-		seenOracle[key] = true
-		out = append(out, c)
-		if len(out) >= limit {
-			break
-		}
+	if len(out) > filter.Limit {
+		out = out[:filter.Limit]
 	}
 	return out, nil
 }
@@ -300,7 +266,7 @@ func (r *memHistory) GetByScryfallIDs(_ context.Context, ids []string, sinceDate
 	return out, nil
 }
 
-func (r *memHistory) ComputeStats(_ context.Context, currentPrices map[string]float64, since90d, since30d, since7d string) (map[string]domain.CardStats, error) {
+func (r *memHistory) ComputeStats(_ context.Context, currentPrices map[string]domain.ReferencePrice, since90d, since30d, since7d string) (map[string]domain.CardStats, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()
 	out := make(map[string]domain.CardStats, len(currentPrices))

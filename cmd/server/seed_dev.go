@@ -255,7 +255,18 @@ func seedDevData(ctx context.Context, st domain.Store, log *slog.Logger) {
 		},
 	}
 
+	tracker := domain.NewCheapestTracker()
+	stats := make(map[string]domain.CardStats, len(demoCards))
+	for _, c := range demoCards {
+		tracker.Add(c)
+		if avg := c.Stats.Avg30dEUR; avg > 0 {
+			c.Stats.DropPct30d = domain.RoundEUR((c.CurrentPrices.EUR - avg) / avg * 100)
+		}
+		stats[c.ID] = c.Stats
+	}
+	tracker.Mark(stats)
 	_ = st.Cards().UpsertBatch(ctx, demoCards)
+	_ = st.Cards().UpdateStatsBatch(ctx, stats)
 
 	var points []domain.PricePoint
 	for _, c := range demoCards {

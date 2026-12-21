@@ -77,10 +77,15 @@ func TestStoreAutocompleteStatsAndDips(t *testing.T) {
 		t.Fatalf("UpsertDailyBatch failed: %v", err)
 	}
 
-	statsMap, err := st.PriceHistory().ComputeStats(ctx, map[string]float64{"sheoldred-dmu": 51.00}, "2026-09-01", "2026-10-31", "2026-11-23")
+	statsMap, err := st.PriceHistory().ComputeStats(ctx, map[string]domain.ReferencePrice{"sheoldred-dmu": {EUR: 51.00}}, "2026-09-01", "2026-10-31", "2026-11-23")
 	if err != nil {
 		t.Fatalf("ComputeStats failed: %v", err)
 	}
+	tracker := domain.NewCheapestTracker()
+	for _, c := range cards {
+		tracker.Add(c)
+	}
+	tracker.Mark(statsMap)
 	if err := st.Cards().UpdateStatsBatch(ctx, statsMap); err != nil {
 		t.Fatalf("UpdateStatsBatch failed: %v", err)
 	}

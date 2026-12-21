@@ -26,6 +26,8 @@ type CardStats struct {
 	Max90dEUR  float64 `bson:"max_90d_eur" json:"max_90d_eur"`
 	DropPct7d  float64 `bson:"drop_pct_7d" json:"drop_pct_7d"`
 	DropPct30d float64 `bson:"drop_pct_30d,omitempty" json:"drop_pct_30d,omitempty"`
+	// IsCheapest: è la stampa non foil più economica della carta, quindi il prezzo che conta per chi compra.
+	IsCheapest bool `bson:"is_cheapest" json:"is_cheapest"`
 }
 
 // Card rappresenta una specifica stampa (printing) di una carta MTG.
@@ -57,6 +59,11 @@ func (c Card) EffectiveEUR() float64 {
 		return c.CurrentPrices.EUR
 	}
 	return c.CurrentPrices.EURFoil
+}
+
+// ReferencePrice restituisce il prezzo di EffectiveEUR insieme alla finitura.
+func (c Card) ReferencePrice() ReferencePrice {
+	return ReferencePrice{EUR: c.EffectiveEUR(), Foil: c.CurrentPrices.EUR <= 0}
 }
 
 // NormalizeNames popola NameLower e FrontNameLower (per carte split/MDFC "Face A // Face B").
@@ -139,12 +146,10 @@ type Watchlist struct {
 	CreatedAt         time.Time       `bson:"created_at" json:"created_at"`
 }
 
-// DipFilter filtra i ribassi settimanali/mensili rilevanti.
-type DipFilter struct {
-	MinPrice   float64
-	MaxDropPct float64 // es. -15.0 per cali >= 15% (0 = tutti i valori negativi)
-	Rarities   []string
-	Limit      int
+// ReferencePrice è il prezzo EUR di oggi di una stampa, con la finitura a cui si riferisce.
+type ReferencePrice struct {
+	EUR  float64
+	Foil bool
 }
 
 // ETLStatus traccia lo stato dell'ultima esecuzione della pipeline Scryfall Bulk Data.

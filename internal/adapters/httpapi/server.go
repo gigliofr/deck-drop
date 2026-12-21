@@ -230,7 +230,9 @@ func (s *Server) handleListDips(w http.ResponseWriter, r *http.Request) {
 	maxDrop := parseQueryFloat(r, "max_drop", -15.0)
 	limit := parseQueryInt(r, "limit", 25)
 
-	dips, err := s.opts.CardSvc.ListDips(r.Context(), minPrice, maxDrop, limit)
+	recent := r.URL.Query().Get("view") == "recent"
+
+	dips, err := s.opts.CardSvc.ListDips(r.Context(), minPrice, maxDrop, limit, recent)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -238,6 +240,7 @@ func (s *Server) handleListDips(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"min_price": minPrice,
 		"max_drop":  maxDrop,
+		"recent":    recent,
 		"count":     len(dips),
 		"items":     dips,
 	})
