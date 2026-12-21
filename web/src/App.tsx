@@ -208,7 +208,7 @@ export default function App() {
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-6">
+          <div className="flex w-full flex-wrap items-center gap-x-6 gap-y-3 sm:w-auto sm:flex-nowrap">
             <button
               type="button"
               onClick={() => switchTab('analyzer')}
@@ -227,11 +227,11 @@ export default function App() {
               </div>
             </button>
 
-            <nav className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
+            <nav className="flex w-full items-center gap-1 sm:w-auto rounded-xl border border-zinc-800 bg-zinc-900/70 p-1">
               <button
                 type="button"
                 onClick={() => switchTab('analyzer')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 sm:flex-none sm:px-3 text-xs font-semibold transition ${
                   activeTab === 'analyzer'
                     ? 'bg-zinc-800 text-emerald-400 shadow'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -243,7 +243,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => switchTab('dips')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 sm:flex-none sm:px-3 text-xs font-semibold transition ${
                   activeTab === 'dips'
                     ? 'bg-zinc-800 text-emerald-400 shadow'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -255,7 +255,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => switchTab('precons')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 sm:flex-none sm:px-3 text-xs font-semibold transition ${
                   activeTab === 'precons'
                     ? 'bg-zinc-800 text-emerald-400 shadow'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -479,7 +479,7 @@ export default function App() {
                         ))}
                       </div>
 
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {analysis.cost_drivers.map((drv, idx) => (
                           <button
                             key={drv.scryfall_id}
@@ -751,7 +751,7 @@ export default function App() {
                 </p>
               </div>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {dips.map((card) => (
                   <div
                     key={card.scryfall_id}

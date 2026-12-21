@@ -621,12 +621,13 @@ func (r *watchlistRepo) ListActive(ctx context.Context) ([]domain.Watchlist, err
 	return out, nil
 }
 
-func (r *watchlistRepo) UpdateEvaluation(ctx context.Context, id string, lastKnownPrice float64, alertedAt *time.Time) error {
-	setFields := bson.M{"last_known_price_eur": lastKnownPrice}
-	if alertedAt != nil {
-		setFields["last_alerted_at"] = *alertedAt
-	}
-	res, err := r.coll.UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": setFields})
+func (r *watchlistRepo) UpdateEvaluation(ctx context.Context, id string, ev domain.WatchlistEvaluation) error {
+	res, err := r.coll.UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$set": bson.M{
+		"last_known_price_eur":   ev.LastKnownPriceEUR,
+		"last_alerted_at":        ev.LastAlertedAt,
+		"last_alerted_price_eur": ev.LastAlertedPriceEUR,
+		"missing_cards":          ev.MissingCards,
+	}})
 	if err != nil {
 		return err
 	}

@@ -14,8 +14,6 @@ import (
 const (
 	preconNamesPerQuery = 400
 	preconTopCards      = 5
-	// preconMaxPriceAge: le carte che perdono il prezzo EUR restano nel database con quello vecchio.
-	preconMaxPriceAge = 48 * time.Hour
 )
 
 // EvaluatePreconInput è il payload per valutare qualsiasi mazzo sigillato custom su POST /api/v1/precons/evaluate.
@@ -175,7 +173,7 @@ func (s *PreconService) loadPrices(ctx context.Context, lists [][]domain.ParsedD
 			return nil, fmt.Errorf("prezzi precon: %w", err)
 		}
 		for _, c := range cards {
-			if c.EffectiveEUR() <= 0 || (!etlAt.IsZero() && c.UpdatedAt.Before(etlAt.Add(-preconMaxPriceAge))) {
+			if c.EffectiveEUR() <= 0 || (!etlAt.IsZero() && c.UpdatedAt.Before(etlAt.Add(-domain.MaxPriceAge))) {
 				continue
 			}
 			c.NormalizeNames()

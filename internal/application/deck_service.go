@@ -137,6 +137,10 @@ func (s *DeckService) Analyze(ctx context.Context, in AnalyzeDeckInput) (*Analyz
 		printingsByName[key] = append(printingsByName[key], c)
 	}
 
+	since, err := freshSince(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range byNameCards {
 		c.NormalizeNames()
 		addBucket(c.NameLower, c)
@@ -144,8 +148,13 @@ func (s *DeckService) Analyze(ctx context.Context, in AnalyzeDeckInput) (*Analyz
 			addBucket(c.FrontNameLower, c)
 		}
 	}
-	for k := range printingsByName {
-		domain.SortPrintingsCheapestFirst(printingsByName[k])
+	for k, list := range printingsByName {
+		// Meglio un prezzo vecchio, segnalato, che una carta mancante dal totale.
+		if fresh := onlyFresh(list, since); len(fresh) > 0 {
+			list = fresh
+		}
+		domain.SortPrintingsCheapestFirst(list)
+		printingsByName[k] = list
 	}
 
 	exactBySetCollector := make(map[string]domain.Card, len(setCollectors))
@@ -154,7 +163,7 @@ func (s *DeckService) Analyze(ctx context.Context, in AnalyzeDeckInput) (*Analyz
 		if err != nil {
 			return nil, fmt.Errorf("ricerca carte per set/collector: %w", err)
 		}
-		for _, c := range exactCards {
+		for _, c := range onlyFresh(exactCards, since) {
 			c.NormalizeNames()
 			exactBySetCollector[c.SetCode+"#"+c.CollectorNumber] = c
 		}
@@ -182,8 +191,15 @@ func (s *DeckService) Analyze(ctx context.Context, in AnalyzeDeckInput) (*Analyz
 				chosen.Name, strings.ToUpper(e.SetCode), strings.ToUpper(chosen.SetCode)))
 		}
 
+		if chosen.UpdatedAt.Before(since) {
+			warnings = append(warnings, fmt.Sprintf("%s: prezzo non aggiornato, ultimo noto del %s",
+				chosen.Name, chosen.UpdatedAt.Format("02/01/2006")))
+		}
+
 		unitEUR := chosen.EffectiveEUR()
-		if e.IsFoil && chosen.CurrentPrices.EURFoil > 0 {
+		// "Stampa più economica" vuol dire anche ignorare la finitura richiesta.
+		pricedFoil := mode == domain.ModeExactSet && e.IsFoil && chosen.CurrentPrices.EURFoil > 0
+		if pricedFoil {
 			unitEUR = chosen.CurrentPrices.EURFoil
 		}
 		unitEUR = domain.RoundEUR(unitEUR)
@@ -218,6 +234,7 @@ func (s *DeckService) Analyze(ctx context.Context, in AnalyzeDeckInput) (*Analyz
 			OracleID: chosen.OracleID,
 			CardName: chosen.Name,
 			Quantity: e.Quantity,
+			IsFoil:   pricedFoil,
 		}
 		if mode == domain.ModeExactSet {
 			wlItem.ScryfallID = chosen.ID

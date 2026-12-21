@@ -12,8 +12,8 @@ const (
 	// DipMinBelowAvgPct: un calo settimanale conta solo se il prezzo è anche sotto la media a 30 giorni,
 	// altrimenti è solo il rientro da un picco.
 	DipMinBelowAvgPct = -10.0
-	// DipMaxPriceAge: le carte che perdono il prezzo EUR su Scryfall restano nel database con quello vecchio.
-	DipMaxPriceAge = 48 * time.Hour
+	// MaxPriceAge: le carte che perdono il prezzo EUR su Scryfall restano nel database con quello vecchio.
+	MaxPriceAge = 48 * time.Hour
 
 	defaultDipMinPrice = 2.0
 	defaultDipLimit    = 25

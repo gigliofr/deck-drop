@@ -110,13 +110,9 @@ func (s *CardService) ListDips(ctx context.Context, minPrice, maxDropPct float64
 		Recent:     recent,
 		Now:        s.now(),
 	}
-	// Si parte dall'ultimo ETL riuscito e non da adesso: se l'ETL salta un giorno il radar non si svuota.
-	st, err := s.store.SystemState().GetETLStatus(ctx)
-	if err != nil {
+	var err error
+	if filter.PricedAfter, err = freshSince(ctx, s.store); err != nil {
 		return nil, err
-	}
-	if st.LastSuccessAt != nil {
-		filter.PricedAfter = st.LastSuccessAt.Add(-domain.DipMaxPriceAge)
 	}
 	return s.store.Cards().ListTopDips(ctx, filter)
 }
