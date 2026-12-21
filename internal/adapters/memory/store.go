@@ -138,6 +138,10 @@ func (r *memCards) FindByNames(_ context.Context, lowerNames []string) ([]domain
 	return out, nil
 }
 
+func (r *memCards) FindPricesByNames(ctx context.Context, lowerNames []string) ([]domain.Card, error) {
+	return r.FindByNames(ctx, lowerNames)
+}
+
 func (r *memCards) FindBySetCollectors(_ context.Context, keys []domain.SetCollectorKey) ([]domain.Card, error) {
 	r.s.mu.RLock()
 	defer r.s.mu.RUnlock()

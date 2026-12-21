@@ -262,6 +262,17 @@ func (r *cardRepo) GetByOracleIDs(ctx context.Context, oracleIDs []string) ([]do
 }
 
 func (r *cardRepo) FindByNames(ctx context.Context, lowerNames []string) ([]domain.Card, error) {
+	return r.findByNames(ctx, lowerNames, options.Find())
+}
+
+func (r *cardRepo) FindPricesByNames(ctx context.Context, lowerNames []string) ([]domain.Card, error) {
+	return r.findByNames(ctx, lowerNames, options.Find().SetProjection(bson.M{
+		"oracle_id": 1, "name": 1, "set_code": 1, "collector_number": 1,
+		"image_uri": 1, "current_prices": 1, "updated_at": 1,
+	}))
+}
+
+func (r *cardRepo) findByNames(ctx context.Context, lowerNames []string, opts *options.FindOptions) ([]domain.Card, error) {
 	if len(lowerNames) == 0 {
 		return nil, nil
 	}
@@ -271,7 +282,7 @@ func (r *cardRepo) FindByNames(ctx context.Context, lowerNames []string) ([]doma
 			{"front_name_lower": bson.M{"$in": lowerNames}},
 		},
 	}
-	cur, err := r.coll.Find(ctx, filter)
+	cur, err := r.coll.Find(ctx, filter, opts)
 	if err != nil {
 		return nil, err
 	}

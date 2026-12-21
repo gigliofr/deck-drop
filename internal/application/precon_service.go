@@ -5,8 +5,17 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gigliofr/deck-drop/internal/domain"
+)
+
+const (
+	preconNamesPerQuery = 400
+	preconTopCards      = 5
+	// preconMaxPriceAge: le carte che perdono il prezzo EUR restano nel database con quello vecchio.
+	preconMaxPriceAge = 48 * time.Hour
 )
 
 // EvaluatePreconInput è il payload per valutare qualsiasi mazzo sigillato custom su POST /api/v1/precons/evaluate.
@@ -16,146 +25,264 @@ type EvaluatePreconInput struct {
 	Decklist       string  `json:"decklist"`
 }
 
-// PreconService confronta il prezzo sigillato dei mazzi pre-costruiti con il valore di mercato delle singole carte.
+// PreconService calcola quanto costa rifare un precon con le singole e quanto valgono le sue stampe esatte.
 type PreconService struct {
-	deckSvc *DeckService
-	catalog []domain.PreconDeck
+	store   domain.Store
+	catalog []parsedPrecon
+
+	// Il catalogo si valuta tutto insieme, una volta per ETL: i prezzi cambiano solo allora.
+	mu       sync.Mutex
+	cached   []domain.PreconEvaluation
+	cachedAt time.Time // LastSuccessAt dell'ETL a cui si riferisce cached
 }
 
-// NewPreconService crea un PreconService inizializzato con il catalogo precon di riferimento.
-func NewPreconService(deckSvc *DeckService) *PreconService {
-	return &PreconService{
-		deckSvc: deckSvc,
-		catalog: domain.DefaultPreconCatalog(),
+type parsedPrecon struct {
+	deck    domain.PreconDeck
+	entries []domain.ParsedDeckEntry
+}
+
+// NewPreconService crea un PreconService. I mazzi senza 100 carte vengono scartati subito.
+func NewPreconService(store domain.Store, catalog []domain.PreconDeck) *PreconService {
+	s := &PreconService{store: store}
+	for _, d := range catalog {
+		entries := domain.ParseDecklist(d.Decklist)
+		if domain.CountCards(entries) != domain.PreconDeckSize {
+			continue
+		}
+		d.Decklist = "" // già parsata: non serve tenerla due volte in memoria
+		s.catalog = append(s.catalog, parsedPrecon{deck: d, entries: entries})
 	}
+	return s
 }
 
-// ListEvaluated valuta tutti i precon del catalogo rispetto ai prezzi EUR correnti,
-// ordinandoli dal miglior ROI % (più sottovalutati rispetto alle singole carte).
-// I precon con lista incompleta o troppi prezzi mancanti non vengono pubblicati.
+// ListEvaluated restituisce i precon valutabili, dal più recente. Quelli con troppi prezzi mancanti non compaiono.
 func (s *PreconService) ListEvaluated(ctx context.Context) ([]domain.PreconEvaluation, error) {
+	etlAt, err := s.lastETL(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Il lock copre anche il calcolo: richieste contemporanee non lo ripetono.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.cached) > 0 && s.cachedAt.Equal(etlAt) {
+		return s.cached, nil
+	}
+
+	lists := make([][]domain.ParsedDeckEntry, len(s.catalog))
+	for i, p := range s.catalog {
+		lists[i] = p.entries
+	}
+	prices, err := s.loadPrices(ctx, lists, etlAt)
+	if err != nil {
+		if len(s.cached) > 0 {
+			return s.cached, nil // meglio i valori di ieri che una pagina vuota
+		}
+		return nil, err
+	}
 	out := make([]domain.PreconEvaluation, 0, len(s.catalog))
 	for _, p := range s.catalog {
-		// Controllo sulla sola lista: evita query al DB per precon che verrebbero comunque scartati.
-		if domain.CountCards(domain.ParseDecklist(p.Decklist)) != domain.PreconDeckSize {
-			continue
+		if ev := evaluatePrecon(p.deck, p.entries, prices, 0); ev.Verdict != domain.VerdictIncomplete {
+			out = append(out, ev)
 		}
-		ev, err := s.evaluatePreconDeck(ctx, p)
-		if err != nil {
-			// Se il DB non contiene ancora nessuna carta di uno specifico precon, lo saltiamo senza fallire la pagina.
-			continue
-		}
-		if ev.Verdict == domain.VerdictIncomplete {
-			continue
-		}
-		out = append(out, *ev)
 	}
-
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].ROIPct > out[j].ROIPct
-	})
+	s.cached, s.cachedAt = out, etlAt
 	return out, nil
 }
 
-// EvaluateCustom calcola al volo EV totale, carte >= €2.00, spread e verdetto per qualsiasi lista + prezzo sigillato.
+// lastETL è l'ora dell'ultimo aggiornamento prezzi riuscito; zero se non ce n'è ancora stato uno.
+func (s *PreconService) lastETL(ctx context.Context) (time.Time, error) {
+	st, err := s.store.SystemState().GetETLStatus(ctx)
+	if err != nil || st.LastSuccessAt == nil {
+		return time.Time{}, err
+	}
+	return *st.LastSuccessAt, nil
+}
+
+// EvaluateCustom valuta una lista qualsiasi rispetto al prezzo del sigillato.
 func (s *PreconService) EvaluateCustom(ctx context.Context, in EvaluatePreconInput) (*domain.PreconEvaluation, error) {
 	if in.SealedPriceEUR <= 0 {
 		return nil, fmt.Errorf("%w: sealed_price_eur deve essere maggiore di zero", domain.ErrInvalidInput)
 	}
-	if strings.TrimSpace(in.Decklist) == "" {
+	entries := domain.ParseDecklist(in.Decklist)
+	if len(entries) == 0 {
 		return nil, fmt.Errorf("%w: decklist obbligatoria", domain.ErrInvalidInput)
+	}
+	if len(entries) > MaxAlertItems {
+		return nil, fmt.Errorf("%w: massimo %d carte diverse", domain.ErrInvalidInput, MaxAlertItems)
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		name = "Custom Sealed Precon"
 	}
-
-	return s.evaluatePreconDeck(ctx, domain.PreconDeck{
-		ID:             "custom",
-		Name:           name,
-		SealedPriceEUR: in.SealedPriceEUR,
-		Decklist:       in.Decklist,
-	})
-}
-
-func (s *PreconService) evaluatePreconDeck(ctx context.Context, p domain.PreconDeck) (*domain.PreconEvaluation, error) {
-	analysis, err := s.deckSvc.Analyze(ctx, AnalyzeDeckInput{
-		Decklist:    p.Decklist,
-		PricingMode: domain.ModeCheapestPrinting,
-	})
+	etlAt, err := s.lastETL(ctx)
 	if err != nil {
 		return nil, err
 	}
+	prices, err := s.loadPrices(ctx, [][]domain.ParsedDeckEntry{entries}, etlAt)
+	if err != nil {
+		return nil, err
+	}
+	ev := evaluatePrecon(domain.PreconDeck{ID: "custom", Name: name}, entries, prices, in.SealedPriceEUR)
+	if ev.ResolvedCards == 0 {
+		return nil, fmt.Errorf("%w: nessuna carta della lista è presente nel database", domain.ErrNotFound)
+	}
+	return &ev, nil
+}
 
-	var over2EUR float64
-	var cmdImage string
-	cmdLower := strings.ToLower(strings.TrimSpace(p.CommanderName))
+// preconPrices contiene solo i prezzi che servono alle liste richieste.
+type preconPrices struct {
+	cheapest map[string]domain.Card // nome -> stampa più economica
+	exact    map[string]domain.Card // nome#set#numero -> stampa esatta
+}
 
-	for _, item := range analysis.Items {
-		if item.UnitEUR >= 2.00 {
-			over2EUR += item.LineEUR
-		}
-		if cmdImage == "" && cmdLower != "" && strings.EqualFold(item.Name, p.CommanderName) {
-			cmdImage = item.ImageURI
+func exactKey(name, set, number string) string { return name + "#" + set + "#" + number }
+
+// exactKeys elenca le chiavi da provare. La fonte delle liste aggiunge una "a" al numero
+// delle carte a due facce ("61a"), che su Scryfall non c'è.
+func exactKeys(e domain.ParsedDeckEntry) []string {
+	if e.SetCode == "" || e.CollectorNumber == "" {
+		return nil
+	}
+	keys := []string{exactKey(e.NameLower, e.SetCode, e.CollectorNumber)}
+	if n, ok := strings.CutSuffix(e.CollectorNumber, "a"); ok && n != "" {
+		keys = append(keys, exactKey(e.NameLower, e.SetCode, n))
+	}
+	return keys
+}
+
+func (s *PreconService) loadPrices(ctx context.Context, lists [][]domain.ParsedDeckEntry, etlAt time.Time) (*preconPrices, error) {
+	wantExact := map[string]bool{}
+	seen := map[string]bool{}
+	var names []string
+	for _, entries := range lists {
+		for _, e := range entries {
+			for _, k := range exactKeys(e) {
+				wantExact[k] = true
+			}
+			if !seen[e.NameLower] {
+				seen[e.NameLower] = true
+				names = append(names, e.NameLower)
+			}
 		}
 	}
-	if cmdImage == "" && len(analysis.CostDrivers) > 0 {
-		cmdImage = analysis.CostDrivers[0].ImageURI
-	}
 
-	over2EUR = domain.RoundEUR(over2EUR)
-	sealed := domain.RoundEUR(p.SealedPriceEUR)
-	totalSingles := analysis.TotalEUR
-	listed := domain.CountCards(domain.ParseDecklist(p.Decklist))
-
-	verdict := domain.VerdictIncomplete
-	var netSpread, realizableSpread, ratio, roiPct float64
-	if domain.PreconListComplete(listed, analysis.TotalCards) {
-		netSpread = domain.RoundEUR(totalSingles - sealed)
-		realizableSpread = domain.RoundEUR(over2EUR - sealed)
-		if sealed > 0 {
-			ratio = domain.RoundEUR(totalSingles / sealed)
-			roiPct = domain.RoundEUR(((totalSingles - sealed) / sealed) * 100)
+	p := &preconPrices{cheapest: make(map[string]domain.Card, len(names)), exact: make(map[string]domain.Card, len(wantExact))}
+	for start := 0; start < len(names); start += preconNamesPerQuery {
+		chunk := names[start:min(start+preconNamesPerQuery, len(names))]
+		cards, err := s.store.Cards().FindPricesByNames(ctx, chunk)
+		if err != nil {
+			return nil, fmt.Errorf("prezzi precon: %w", err)
 		}
-		verdict = classifyVerdict(sealed, over2EUR, roiPct)
+		for _, c := range cards {
+			if c.EffectiveEUR() <= 0 || (!etlAt.IsZero() && c.UpdatedAt.Before(etlAt.Add(-preconMaxPriceAge))) {
+				continue
+			}
+			c.NormalizeNames()
+			for _, name := range []string{c.NameLower, c.FrontNameLower} {
+				if name == "" || !seen[name] {
+					continue
+				}
+				if best, ok := p.cheapest[name]; !ok || cheaperToBuy(c, best) {
+					p.cheapest[name] = c
+				}
+				if k := exactKey(name, c.SetCode, c.CollectorNumber); wantExact[k] {
+					p.exact[k] = c
+				}
+			}
+		}
+	}
+	return p, nil
+}
+
+func cheaperToBuy(a, b domain.Card) bool {
+	if a.EffectiveEUR() != b.EffectiveEUR() {
+		return a.EffectiveEUR() < b.EffectiveEUR()
+	}
+	return a.ID < b.ID
+}
+
+// exactPrice restituisce la stampa esatta con il prezzo della finitura giusta.
+func (p *preconPrices) exactPrice(e domain.ParsedDeckEntry) (domain.Card, float64, bool) {
+	for _, k := range exactKeys(e) {
+		c, ok := p.exact[k]
+		if !ok {
+			continue
+		}
+		price := c.CurrentPrices.EUR
+		if e.IsFoil {
+			price = c.CurrentPrices.EURFoil
+		}
+		if price > 0 {
+			return c, price, true
+		}
+	}
+	return domain.Card{}, 0, false
+}
+
+// evaluatePrecon è puro: stessi prezzi, stesso risultato. sealed = 0 significa prezzo del sigillato sconosciuto.
+func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, prices *preconPrices, sealed float64) domain.PreconEvaluation {
+	ev := domain.PreconEvaluation{
+		ID: d.ID, Name: d.Name, ReleaseName: d.ReleaseName, SetCode: strings.ToUpper(d.SetCode),
+		ReleasedAt: d.ReleasedAt, CommanderName: d.CommanderName,
+		ListedCards: domain.CountCards(entries), SealedPriceEUR: domain.RoundEUR(sealed),
+		TopCards: []domain.PreconTopCard{},
+	}
+	if d.ID != "custom" {
+		ev.CardmarketProductURI = domain.CardmarketSearchURL(d.Name)
 	}
 
-	topCards := make([]domain.PreconTopCard, 0, len(analysis.CostDrivers))
-	for _, drv := range analysis.CostDrivers {
-		topCards = append(topCards, domain.PreconTopCard{
-			Name:          drv.Name,
-			OracleID:      drv.OracleID,
-			Quantity:      drv.Quantity,
-			UnitEUR:       drv.UnitEUR,
-			LineEUR:       drv.LineEUR,
-			ImageURI:      drv.ImageURI,
-			CardmarketURI: drv.CardmarketURI,
+	var rebuild, resale, over2 float64
+	exactCards := 0
+	for _, e := range entries {
+		cheapest, ok := prices.cheapest[e.NameLower]
+		if !ok {
+			ev.Unresolved = append(ev.Unresolved, e.Name)
+			continue
+		}
+		qty := float64(e.Quantity)
+		ev.ResolvedCards += e.Quantity
+		rebuild += cheapest.EffectiveEUR() * qty
+
+		// Senza prezzo della stampa esatta si usa la più economica: una stima prudente.
+		card, unit := cheapest, cheapest.EffectiveEUR()
+		if c, price, ok := prices.exactPrice(e); ok {
+			card, unit = c, price
+			exactCards += e.Quantity
+		}
+		line := domain.RoundEUR(unit * qty)
+		resale += line
+		if unit >= 2 {
+			over2 += line
+		}
+		if ev.CommanderImageURI == "" && strings.EqualFold(e.Name, d.CommanderName) {
+			ev.CommanderImageURI = card.ImageURI
+		}
+		ev.TopCards = append(ev.TopCards, domain.PreconTopCard{
+			Name: card.Name, OracleID: card.OracleID, Quantity: e.Quantity, UnitEUR: unit, LineEUR: line,
+			ImageURI: card.ImageURI, CardmarketURI: domain.CardmarketSearchURL(card.Name),
 		})
 	}
 
-	return &domain.PreconEvaluation{
-		ID:                   p.ID,
-		Name:                 p.Name,
-		ReleaseName:          p.ReleaseName,
-		SetCode:              strings.ToUpper(p.SetCode),
-		ReleaseYear:          p.ReleaseYear,
-		Colors:               p.Colors,
-		CommanderName:        p.CommanderName,
-		CommanderImageURI:    cmdImage,
-		CardmarketProductURI: p.CardmarketProductURI,
-		SealedPriceEUR:       sealed,
-		TotalSinglesEUR:      totalSingles,
-		CardsOver2EUR:        over2EUR,
-		ListedCards:          listed,
-		ResolvedCards:        analysis.TotalCards,
-		Unresolved:           analysis.Unresolved,
-		NetSpreadEUR:         netSpread,
-		RealizableSpreadEUR:  realizableSpread,
-		ValueRatio:           ratio,
-		ROIPct:               roiPct,
-		Verdict:              verdict,
-		TopCards:             topCards,
-	}, nil
+	sort.SliceStable(ev.TopCards, func(i, j int) bool { return ev.TopCards[i].LineEUR > ev.TopCards[j].LineEUR })
+	ev.TopCards = ev.TopCards[:min(preconTopCards, len(ev.TopCards))]
+	ev.RebuildCostEUR = domain.RoundEUR(rebuild)
+	ev.CardsOver2EUR = domain.RoundEUR(over2)
+	if float64(exactCards) >= domain.PreconMinExactShare*float64(ev.ListedCards) {
+		v := domain.RoundEUR(resale)
+		ev.ResaleValueEUR = &v
+	}
+
+	switch {
+	case !domain.PreconListComplete(ev.ListedCards, ev.ResolvedCards):
+		ev.Verdict = domain.VerdictIncomplete
+	case sealed > 0:
+		ev.NetSpreadEUR = domain.RoundEUR(rebuild - sealed)
+		ev.ValueRatio = domain.RoundEUR(rebuild / sealed)
+		ev.ROIPct = domain.RoundEUR((rebuild - sealed) / sealed * 100)
+		ev.Verdict = classifyVerdict(sealed, ev.CardsOver2EUR, ev.ROIPct)
+	}
+	return ev
 }
 
 func classifyVerdict(sealedEUR, over2EUR, roiPct float64) domain.PreconVerdict {

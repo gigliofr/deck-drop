@@ -256,7 +256,7 @@ export default function App() {
                 }`}
               >
                 <PackageCheck className="h-3.5 w-3.5" />
-                Precon EV
+                Precons
               </button>
             </nav>
           </div>

@@ -236,7 +236,7 @@ func (b *Bot) HandleUpdate(ctx context.Context, upd Update) {
 	case "/status":
 		reply = b.buildStatusReply(ctx, chatID)
 	default:
-		reply = "Comandi disponibili:\n• /start — Collega il sito a questa chat per gestire gli alert\n• /dips — Top 5 cali di prezzo MTG di oggi\n• /precons — Migliori Precon Commander per EV singole\n• /status — I tuoi alert di prezzo attivi"
+		reply = "Comandi disponibili:\n• /start — Collega il sito a questa chat per gestire gli alert\n• /dips — Top 5 cali di prezzo MTG di oggi\n• /precons — Sotto che prezzo convengono gli ultimi precon\n• /status — I tuoi alert di prezzo attivi"
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -250,7 +250,7 @@ func (b *Bot) buildStartReply(ctx context.Context, chatID int64) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "👋 <b>Benvenuto su DeckDrop!</b>\n\n")
 	b.writeLinkSection(ctx, &sb, chatID)
-	fmt.Fprintf(&sb, "Comandi rapidi:\n• /dips — Top 5 cali settimanali\n• /precons — Top Precon Commander EV\n• /status — Stato dei tuoi alert attivi")
+	fmt.Fprintf(&sb, "Comandi rapidi:\n• /dips — Top 5 cali settimanali\n• /precons — Quando convengono gli ultimi precon\n• /status — Stato dei tuoi alert attivi")
 	return sb.String()
 }
 
@@ -356,25 +356,17 @@ func (b *Bot) buildPreconsReply(ctx context.Context) string {
 	}
 	list, err := b.preconSvc.ListEvaluated(ctx)
 	if err != nil || len(list) == 0 {
-		return "📦 Nessun precon valutabile al momento: il catalogo è in aggiornamento con le liste complete da 100 carte."
+		return "📦 Nessun precon valutabile al momento: riprova dopo il prossimo aggiornamento dei prezzi."
 	}
 	var sb strings.Builder
-	sb.WriteString("📦 <b>Top Sealed Precon vs Valore Singole (EUR):</b>\n\n")
-	maxN := 5
-	if len(list) < maxN {
-		maxN = len(list)
+	sb.WriteString("📦 <b>Ultimi precon: sotto che prezzo convengono</b>\n\n")
+	for i, p := range list[:min(5, len(list))] {
+		fmt.Fprintf(&sb, "%d. <b>%s</b> (%s)\n   Conviene la scatola sotto <b>€%.2f</b>", i+1, html.EscapeString(p.Name), html.EscapeString(p.SetCode), p.RebuildCostEUR)
+		if p.ResaleValueEUR != nil {
+			fmt.Fprintf(&sb, " · valore delle carte €%.2f", *p.ResaleValueEUR)
+		}
+		sb.WriteString("\n")
 	}
-	for i := 0; i < maxN; i++ {
-		p := list[i]
-		fmt.Fprintf(&sb, "%d. <b>%s</b> (%s)\n   Sigillato: €%.2f → Singole: <b>€%.2f</b> (EV ≥2€: €%.2f · ROI <b>%+.1f%%</b>)\n",
-			i+1,
-			html.EscapeString(p.Name),
-			html.EscapeString(p.SetCode),
-			p.SealedPriceEUR,
-			p.TotalSinglesEUR,
-			p.CardsOver2EUR,
-			p.ROIPct,
-		)
-	}
+	sb.WriteString("\nÈ il costo per rifarlo con le stampe più economiche, spedizioni escluse.")
 	return sb.String()
 }

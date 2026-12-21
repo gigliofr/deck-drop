@@ -39,6 +39,16 @@ go run ./cmd/etl
 go run ./cmd/etl -file ./sample_cards.json
 ```
 
+### Catalogo dei precon
+
+`internal/precondata/precons.json` contiene i precon Commander con le liste complete e viene incluso nel binario. Dopo l'uscita di un nuovo set si rigenera con:
+
+```powershell
+go run ./cmd/precons
+```
+
+Le liste vengono da [taw/magic-preconstructed-decks-data](https://github.com/taw/magic-preconstructed-decks-data), la stessa fonte usata da MTGJSON.
+
 ---
 
 ## Deploy su Coolify
