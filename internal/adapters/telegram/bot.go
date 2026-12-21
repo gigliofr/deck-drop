@@ -329,7 +329,7 @@ func (b *Bot) buildPreconsReply(ctx context.Context) string {
 	}
 	list, err := b.preconSvc.ListEvaluated(ctx)
 	if err != nil || len(list) == 0 {
-		return "📦 Nessun precon valutabile al momento."
+		return "📦 Nessun precon valutabile al momento: il catalogo è in aggiornamento con le liste complete da 100 carte."
 	}
 	var sb strings.Builder
 	sb.WriteString("📦 <b>Top Sealed Precon vs Valore Singole (EUR):</b>\n\n")

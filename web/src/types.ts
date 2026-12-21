@@ -149,7 +149,7 @@ export interface PreconTopCard {
   cardmarket_uri?: string;
 }
 
-export type PreconVerdict = 'strong_buy' | 'good_value' | 'fair' | 'overpriced';
+export type PreconVerdict = 'strong_buy' | 'good_value' | 'fair' | 'overpriced' | 'incomplete';
 
 export interface PreconEvaluation {
   id: string;
@@ -164,7 +164,9 @@ export interface PreconEvaluation {
   sealed_price_eur: number;
   total_singles_eur: number;
   cards_over_2_eur: number;
+  listed_cards: number;
   resolved_cards: number;
+  unresolved?: string[];
   net_spread_eur: number;
   realizable_spread_eur: number;
   value_ratio: number;

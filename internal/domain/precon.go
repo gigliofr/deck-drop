@@ -36,9 +36,33 @@ const (
 	VerdictGoodValue  PreconVerdict = "good_value"
 	VerdictFair       PreconVerdict = "fair"
 	VerdictOverpriced PreconVerdict = "overpriced"
+	// VerdictIncomplete: la lista non è completa o mancano troppi prezzi, quindi nessun giudizio di convenienza.
+	VerdictIncomplete PreconVerdict = "incomplete"
 )
 
+const (
+	// PreconDeckSize è il numero di carte di un mazzo Commander, comandante incluso.
+	PreconDeckSize = 100
+	// PreconMaxUnpriced è il numero massimo di carte senza prezzo EUR tollerato per dare un verdetto.
+	PreconMaxUnpriced = 2
+)
+
+// PreconListComplete indica se una lista ha tutte le carte e abbastanza prezzi per confrontarla col sigillato.
+func PreconListComplete(listed, priced int) bool {
+	return listed == PreconDeckSize && listed-priced <= PreconMaxUnpriced
+}
+
+// CountCards somma le quantità di una decklist parsata.
+func CountCards(entries []ParsedDeckEntry) int {
+	total := 0
+	for _, e := range entries {
+		total += e.Quantity
+	}
+	return total
+}
+
 // PreconEvaluation confronta il costo sigillato EUR con il valore totale delle singole carte e l'EV realizzabile (>= €2).
+// Con Verdict = incomplete i totali sono parziali e spread, ratio e ROI restano a zero.
 type PreconEvaluation struct {
 	ID                   string          `json:"id"`
 	Name                 string          `json:"name"`
@@ -52,7 +76,9 @@ type PreconEvaluation struct {
 	SealedPriceEUR       float64         `json:"sealed_price_eur"`
 	TotalSinglesEUR      float64         `json:"total_singles_eur"`
 	CardsOver2EUR        float64         `json:"cards_over_2_eur"`
+	ListedCards          int             `json:"listed_cards"`
 	ResolvedCards        int             `json:"resolved_cards"`
+	Unresolved           []string        `json:"unresolved,omitempty"`
 	NetSpreadEUR         float64         `json:"net_spread_eur"`
 	RealizableSpreadEUR  float64         `json:"realizable_spread_eur"`
 	ValueRatio           float64         `json:"value_ratio"`

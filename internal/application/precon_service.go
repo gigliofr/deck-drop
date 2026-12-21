@@ -32,12 +32,20 @@ func NewPreconService(deckSvc *DeckService) *PreconService {
 
 // ListEvaluated valuta tutti i precon del catalogo rispetto ai prezzi EUR correnti,
 // ordinandoli dal miglior ROI % (più sottovalutati rispetto alle singole carte).
+// I precon con lista incompleta o troppi prezzi mancanti non vengono pubblicati.
 func (s *PreconService) ListEvaluated(ctx context.Context) ([]domain.PreconEvaluation, error) {
 	out := make([]domain.PreconEvaluation, 0, len(s.catalog))
 	for _, p := range s.catalog {
+		// Controllo sulla sola lista: evita query al DB per precon che verrebbero comunque scartati.
+		if domain.CountCards(domain.ParseDecklist(p.Decklist)) != domain.PreconDeckSize {
+			continue
+		}
 		ev, err := s.evaluatePreconDeck(ctx, p)
 		if err != nil {
 			// Se il DB non contiene ancora nessuna carta di uno specifico precon, lo saltiamo senza fallire la pagina.
+			continue
+		}
+		if ev.Verdict == domain.VerdictIncomplete {
 			continue
 		}
 		out = append(out, *ev)
@@ -98,16 +106,19 @@ func (s *PreconService) evaluatePreconDeck(ctx context.Context, p domain.PreconD
 	over2EUR = domain.RoundEUR(over2EUR)
 	sealed := domain.RoundEUR(p.SealedPriceEUR)
 	totalSingles := analysis.TotalEUR
-	netSpread := domain.RoundEUR(totalSingles - sealed)
-	realizableSpread := domain.RoundEUR(over2EUR - sealed)
+	listed := domain.CountCards(domain.ParseDecklist(p.Decklist))
 
-	var ratio, roiPct float64
-	if sealed > 0 {
-		ratio = domain.RoundEUR(totalSingles / sealed)
-		roiPct = domain.RoundEUR(((totalSingles - sealed) / sealed) * 100)
+	verdict := domain.VerdictIncomplete
+	var netSpread, realizableSpread, ratio, roiPct float64
+	if domain.PreconListComplete(listed, analysis.TotalCards) {
+		netSpread = domain.RoundEUR(totalSingles - sealed)
+		realizableSpread = domain.RoundEUR(over2EUR - sealed)
+		if sealed > 0 {
+			ratio = domain.RoundEUR(totalSingles / sealed)
+			roiPct = domain.RoundEUR(((totalSingles - sealed) / sealed) * 100)
+		}
+		verdict = classifyVerdict(sealed, over2EUR, roiPct)
 	}
-
-	verdict := classifyVerdict(sealed, over2EUR, roiPct)
 
 	topCards := make([]domain.PreconTopCard, 0, len(analysis.CostDrivers))
 	for _, drv := range analysis.CostDrivers {
@@ -135,7 +146,9 @@ func (s *PreconService) evaluatePreconDeck(ctx context.Context, p domain.PreconD
 		SealedPriceEUR:       sealed,
 		TotalSinglesEUR:      totalSingles,
 		CardsOver2EUR:        over2EUR,
+		ListedCards:          listed,
 		ResolvedCards:        analysis.TotalCards,
+		Unresolved:           analysis.Unresolved,
 		NetSpreadEUR:         netSpread,
 		RealizableSpreadEUR:  realizableSpread,
 		ValueRatio:           ratio,
