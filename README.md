@@ -44,7 +44,13 @@ go run ./cmd/etl -file ./sample_cards.json
 ## Deploy su Coolify
 
 1. Crea una risorsa **Application** su Coolify collegata al repository GitHub (`Build Pack: Dockerfile`, porta esposta `8080`, healthcheck `GET /healthz`).
-2. Imposta le variabili d'ambiente in Coolify (`APP_ENV=production`, `MONGODB_URI`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, più opzionalmente `OPS_TELEGRAM_*` e `ANALYTICS_*`).
+2. Imposta le variabili d'ambiente in Coolify (`APP_ENV=production`, `APP_PUBLIC_URL`, `MONGODB_URI`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, più opzionalmente `OPS_TELEGRAM_*` e `ANALYTICS_*`).
+
+---
+
+## Accesso agli alert
+
+Non ci sono password: `/start` nel bot invia un codice monouso (10 minuti) che collega il browser alla chat con un cookie di sessione `HttpOnly` di 30 giorni. Il chat ID si ricava solo dalla sessione. La chiave dei cookie deriva da `TELEGRAM_BOT_TOKEN`, oppure da `SESSION_SECRET` se impostata. In sviluppo senza bot il codice per la chat demo compare nel log di avvio.
 
 ---
 

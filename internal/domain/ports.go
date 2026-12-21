@@ -3,6 +3,8 @@ package domain
 import (
 	"context"
 	"time"
+
+	"github.com/gigliofr/gokit/authx/onetime"
 )
 
 // CardRepository definisce le operazioni di persistenza e ricerca sulle carte MTG.
@@ -35,7 +37,8 @@ type WatchlistRepository interface {
 	ListByChatID(ctx context.Context, chatID string) ([]Watchlist, error)
 	ListActive(ctx context.Context) ([]Watchlist, error)
 	UpdateEvaluation(ctx context.Context, id string, lastKnownPrice float64, alertedAt *time.Time) error
-	Delete(ctx context.Context, id string) error
+	// Delete rimuove un alert solo se appartiene a chatID; altrimenti restituisce ErrNotFound.
+	Delete(ctx context.Context, chatID, id string) error
 }
 
 // SystemStateRepository memorizza metadati operativi come l'ultimo run ETL.
@@ -50,6 +53,8 @@ type Store interface {
 	PriceHistory() PriceHistoryRepository
 	Watchlists() WatchlistRepository
 	SystemState() SystemStateRepository
+	// LinkTokens conserva (solo come hash) i codici monouso che collegano il browser alla chat Telegram.
+	LinkTokens() onetime.Store
 	Ping(ctx context.Context) error
 }
 

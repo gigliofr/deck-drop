@@ -14,7 +14,7 @@ import (
 	"github.com/gigliofr/gokit/privacyx"
 )
 
-const policyUpdatedAt = "2 dicembre 2026"
+const policyUpdatedAt = "21 dicembre 2026"
 
 var cmsPageTmpl = template.Must(template.New("cms_privacy").Parse(`<!doctype html>
 <html lang="it">
@@ -50,7 +50,7 @@ func (s *Server) buildPrivacyRegistry() *privacyx.Registry {
 			return err
 		}
 		for _, wl := range list {
-			if err := s.opts.Store.Watchlists().Delete(ctx, wl.ID); err != nil {
+			if err := s.opts.Store.Watchlists().Delete(ctx, chatID, wl.ID); err != nil {
 				return err
 			}
 		}
@@ -60,22 +60,15 @@ func (s *Server) buildPrivacyRegistry() *privacyx.Registry {
 	return reg
 }
 
-func chatIDFromQuery(r *http.Request) (string, bool) {
-	id := strings.TrimSpace(r.URL.Query().Get("chat_id"))
-	return id, id != ""
-}
-
-func (s *Server) handleEraseByChatID(w http.ResponseWriter, r *http.Request) {
-	chatID, ok := chatIDFromQuery(r)
-	if !ok {
-		httpx.Error(w, http.StatusBadRequest, "parametro chat_id obbligatorio")
-		return
-	}
+// handleErase cancella tutti i dati della chat collegata e chiude la sessione.
+func (s *Server) handleErase(w http.ResponseWriter, r *http.Request) {
+	chatID, _ := chatIDFromSession(r)
 	report, err := s.privacy.EraseAll(r.Context(), chatID)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "cancellazione dati non completata")
 		return
 	}
+	s.clearSession(w)
 	httpx.JSON(w, http.StatusOK, map[string]any{"ok": true, "completed": report.Completed})
 }
 
@@ -131,6 +124,10 @@ func (s *Server) defaultPrivacyPolicy() privacyx.Policy {
 			Period: "Fino alla rimozione manuale dell'alert dalla web app (pulsante Alerts → Elimina) o cancellazione completa su richiesta.",
 		},
 		{
+			What:   "Codici monouso per collegare il browser a Telegram (salvati solo come hash)",
+			Period: "Cancellati all'uso o, se non usati, poco dopo la scadenza di 10 minuti.",
+		},
+		{
 			What:   "Statistiche di navigazione aggregate (site-analytics)",
 			Period: "Nessun cookie né salvataggio dell'indirizzo IP: hash giornaliero con salt cancellato ogni 24 ore; eventi aggregati conservati 90 giorni.",
 		},
@@ -170,9 +167,9 @@ func (s *Server) defaultPrivacyPolicy() privacyx.Policy {
 		Retention: retention,
 		Cookies: []privacyx.Cookie{
 			{
-				Name:      "deckdrop_telegram_chat_id (localStorage)",
-				Purpose:   "Ricordare localmente nel tuo browser il Chat ID inserito per non doverlo riscrivere a ogni alert (nessun cookie di profilazione o tracciamento)",
-				Duration:  "Fino alla pulizia dei dati del browser",
+				Name:      sessionCookie,
+				Purpose:   "Riconoscere il browser che hai collegato alla tua chat Telegram, per mostrarti e farti gestire solo i tuoi alert (nessuna profilazione o tracciamento)",
+				Duration:  "30 giorni, oppure fino a quando premi Disconnect",
 				Technical: true,
 			},
 		},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gigliofr/deck-drop/internal/domain"
+	"github.com/gigliofr/gokit/authx/onetime"
 )
 
 // Store implementa domain.Store interamente in memoria per test e sviluppo locale (APP_ENV=development).
@@ -19,6 +20,7 @@ type Store struct {
 	history    map[string]map[string]domain.PricePoint // scryfallID -> date -> point
 	watchlists map[string]domain.Watchlist
 	etlStatus  domain.ETLStatus
+	linkTokens *onetime.Memory
 }
 
 // New crea uno Store in-memory vuoto e thread-safe.
@@ -27,6 +29,7 @@ func New() *Store {
 		cards:      make(map[string]domain.Card),
 		history:    make(map[string]map[string]domain.PricePoint),
 		watchlists: make(map[string]domain.Watchlist),
+		linkTokens: onetime.NewMemory(),
 	}
 }
 
@@ -34,6 +37,7 @@ func (s *Store) Cards() domain.CardRepository                { return &memCards{
 func (s *Store) PriceHistory() domain.PriceHistoryRepository { return &memHistory{s} }
 func (s *Store) Watchlists() domain.WatchlistRepository      { return &memWatchlists{s} }
 func (s *Store) SystemState() domain.SystemStateRepository   { return &memState{s} }
+func (s *Store) LinkTokens() onetime.Store                   { return s.linkTokens }
 func (s *Store) Ping(context.Context) error                  { return nil }
 
 type memCards struct{ s *Store }
@@ -396,10 +400,10 @@ func (r *memWatchlists) UpdateEvaluation(_ context.Context, id string, lastKnown
 	return nil
 }
 
-func (r *memWatchlists) Delete(_ context.Context, id string) error {
+func (r *memWatchlists) Delete(_ context.Context, chatID, id string) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
-	if _, ok := r.s.watchlists[id]; !ok {
+	if wl, ok := r.s.watchlists[id]; !ok || wl.TelegramChatID != chatID {
 		return domain.ErrNotFound
 	}
 	delete(r.s.watchlists, id)

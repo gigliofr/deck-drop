@@ -92,6 +92,23 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Logger:        log,
 	}, cardSvc, alertSvc)
 	bot.SetPreconService(preconSvc)
+	linkSvc := application.NewLinkService(st)
+	bot.SetLinkService(linkSvc)
+	if cfg.IsDev() && !bot.Enabled() {
+		// Senza bot in locale non si potrebbero provare gli alert: il codice va nel log, solo in sviluppo.
+		if code, err := linkSvc.Issue(ctx, "1000"); err == nil {
+			log.Info("sviluppo senza bot: codice monouso per collegare la chat demo 1000", "code_dev", code)
+		}
+	}
+
+	webhookOn := cfg.TelegramMode == "webhook" && cfg.TelegramWebhookSecret != ""
+	if cfg.TelegramMode == "webhook" && !webhookOn {
+		log.Error("webhook Telegram non attivato: TELEGRAM_WEBHOOK_SECRET è obbligatorio con TELEGRAM_MODE=webhook")
+	}
+	sessionSecret := cfg.SessionSecret
+	if sessionSecret == "" {
+		sessionSecret = cfg.TelegramBotToken
+	}
 
 	etlSvc := application.NewETLService(st, scryfall.NewBulkClient(cfg.ScryfallBulkURL), application.ETLOptions{
 		MinHistoryEUR: cfg.PriceHistoryMinEUR,
@@ -137,6 +154,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 		AlertSvc:              alertSvc,
 		Bot:                   bot,
 		TelegramBotUsername:   cfg.TelegramBotUsername,
+		TelegramWebhook:       webhookOn,
+		SessionSecret:         sessionSecret,
+		SecureCookies:         !cfg.IsDev(),
 		PublicURL:             cfg.PublicURL,
 		RetentionDays:         cfg.PriceHistoryRetentionDays,
 		PrivacyControllerName: cfg.PrivacyControllerName,

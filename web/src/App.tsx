@@ -11,6 +11,7 @@ import {
   TrendingDown,
 } from 'lucide-react';
 import { api, formatEUR } from './api';
+import { bootSession } from './session';
 import type {
   AnalyzeDeckResponse,
   Card,
@@ -24,8 +25,6 @@ import CardDetailModal from './components/CardDetailModal';
 import AlertModal, { type AlertDraft } from './components/AlertModal';
 import PreconView from './components/PreconView';
 import PriceLinks from './components/PriceLinks';
-
-const CHAT_ID_STORAGE_KEY = 'deckdrop_telegram_chat_id';
 
 const SAMPLE_DECKLIST = `// Sample Midrange Shell — Paste any Arena, Moxfield or MTGO list
 2 Sheoldred, the Apocalypse (DMU) 107
@@ -61,24 +60,9 @@ export default function App() {
   );
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
-  // Telegram Chat ID (URL ?chat_id=... from /start overrides & persists to localStorage)
-  const [chatId, setChatId] = useState<string>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const fromUrl = params.get('chat_id')?.trim();
-    if (fromUrl) {
-      try {
-        localStorage.setItem(CHAT_ID_STORAGE_KEY, fromUrl);
-      } catch {
-        // ignore
-      }
-      return fromUrl;
-    }
-    try {
-      return localStorage.getItem(CHAT_ID_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  // Browser collegato alla chat Telegram (cookie di sessione HttpOnly impostato dal server)
+  const [connected, setConnected] = useState(false);
+  const [linkError, setLinkError] = useState('');
 
   // Autocomplete search
   const [searchQuery, setSearchQuery] = useState('');
@@ -107,6 +91,16 @@ export default function App() {
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    bootSession()
+      .then((s) => {
+        setConnected(s.connected);
+        setLinkError(s.linkError || '');
+        if (s.fromLink || window.location.hash === '#alerts') setAlertModalOpen(true);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -190,15 +184,6 @@ export default function App() {
     } else {
       setSortKey(key);
       setSortAsc(key === 'name' || key === 'drop_pct_7d');
-    }
-  };
-
-  const saveChatId = (val: string) => {
-    setChatId(val);
-    try {
-      if (val) localStorage.setItem(CHAT_ID_STORAGE_KEY, val);
-    } catch {
-      // ignore
     }
   };
 
@@ -325,7 +310,7 @@ export default function App() {
             >
               <Bell className="h-3.5 w-3.5 text-emerald-400" />
               <span className="hidden sm:inline">Alerts</span>
-              {chatId && <span className="h-2 w-2 rounded-full bg-emerald-400" />}
+              {connected && <span className="h-2 w-2 rounded-full bg-emerald-400" />}
             </button>
           </div>
         </div>
@@ -853,9 +838,13 @@ export default function App() {
       <AlertModal
         open={alertModalOpen}
         draft={alertDraft}
-        savedChatId={chatId}
+        connected={connected}
+        linkError={linkError}
         botUsername={health?.telegram_bot_username}
-        onSaveChatId={saveChatId}
+        onConnectedChange={(value) => {
+          setConnected(value);
+          setLinkError('');
+        }}
         onClose={() => setAlertModalOpen(false)}
       />
     </div>

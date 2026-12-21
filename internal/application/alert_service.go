@@ -11,11 +11,17 @@ import (
 	"github.com/gigliofr/deck-drop/internal/domain"
 )
 
-const alertCooldown = 24 * time.Hour
+const (
+	alertCooldown = 24 * time.Hour
+	// MaxAlertsPerChat e MaxAlertItems limitano abusi e spazio occupato sul cluster condiviso.
+	MaxAlertsPerChat = 30
+	MaxAlertItems    = 150
+)
 
 // CreateAlertInput è il payload di POST /api/v1/alerts.
+// TelegramChatID non arriva dal client: lo imposta il server dalla sessione.
 type CreateAlertInput struct {
-	TelegramChatID string                 `json:"telegram_chat_id"`
+	TelegramChatID string                 `json:"-"`
 	Type           domain.WatchlistType   `json:"type"`
 	Name           string                 `json:"name"`
 	TargetPriceEUR float64                `json:"target_price_eur"`
@@ -69,6 +75,17 @@ func (s *AlertService) Create(ctx context.Context, in CreateAlertInput) (*domain
 		return nil, fmt.Errorf("%w: specificare almeno un elemento da monitorare", domain.ErrInvalidInput)
 	}
 
+	if len(in.Items) > MaxAlertItems {
+		return nil, fmt.Errorf("%w: massimo %d carte diverse per alert", domain.ErrInvalidInput, MaxAlertItems)
+	}
+	existing, err := s.store.Watchlists().ListByChatID(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) >= MaxAlertsPerChat {
+		return nil, fmt.Errorf("%w: hai raggiunto il massimo di %d alert, eliminane uno per aggiungerne altri", domain.ErrInvalidInput, MaxAlertsPerChat)
+	}
+
 	cleanedItems := make([]domain.WatchlistItem, 0, len(in.Items))
 	for _, it := range in.Items {
 		if strings.TrimSpace(it.OracleID) == "" && strings.TrimSpace(it.ScryfallID) == "" {
@@ -112,12 +129,12 @@ func (s *AlertService) ListByChatID(ctx context.Context, chatID string) ([]domai
 	return s.store.Watchlists().ListByChatID(ctx, chatID)
 }
 
-// Delete rimuove un alert esistente.
-func (s *AlertService) Delete(ctx context.Context, id string) error {
-	if strings.TrimSpace(id) == "" {
+// Delete rimuove un alert di chatID; quelli di altri utenti risultano inesistenti.
+func (s *AlertService) Delete(ctx context.Context, chatID, id string) error {
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(chatID) == "" {
 		return domain.ErrInvalidInput
 	}
-	return s.store.Watchlists().Delete(ctx, id)
+	return s.store.Watchlists().Delete(ctx, chatID, id)
 }
 
 // EvaluateAll valuta tutti gli alert attivi (invocato subito dopo l'ETL giornaliero Scryfall)

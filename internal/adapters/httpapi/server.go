@@ -15,6 +15,7 @@ import (
 	"github.com/gigliofr/deck-drop/internal/application"
 	"github.com/gigliofr/deck-drop/internal/domain"
 	"github.com/gigliofr/gokit/analyticsx"
+	"github.com/gigliofr/gokit/authx/session"
 	"github.com/gigliofr/gokit/contentx"
 	"github.com/gigliofr/gokit/httpx"
 	"github.com/gigliofr/gokit/logx"
@@ -26,13 +27,18 @@ import (
 
 // ServerOptions raccoglie le dipendenze e le opzioni HTTP di DeckDrop.
 type ServerOptions struct {
-	Store                 domain.Store
-	CardSvc               *application.CardService
-	DeckSvc               *application.DeckService
-	PreconSvc             *application.PreconService
-	AlertSvc              *application.AlertService
-	Bot                   *telegram.Bot
-	TelegramBotUsername   string
+	Store               domain.Store
+	CardSvc             *application.CardService
+	DeckSvc             *application.DeckService
+	PreconSvc           *application.PreconService
+	AlertSvc            *application.AlertService
+	Bot                 *telegram.Bot
+	TelegramBotUsername string
+	// TelegramWebhook espone /telegram/webhook; va attivato solo con TELEGRAM_MODE=webhook.
+	TelegramWebhook bool
+	// SessionSecret firma i cookie di sessione; vuoto = chiave casuale fino al riavvio.
+	SessionSecret         string
+	SecureCookies         bool
 	PublicURL             string
 	RetentionDays         int
 	PrivacyControllerName string
@@ -50,9 +56,11 @@ type ServerOptions struct {
 
 // Server espone le REST API /api/v1, /healthz, /privacy e gli asset statici della SPA React.
 type Server struct {
-	opts    ServerOptions
-	privacy *privacyx.Registry
-	cms     *contentx.Client
+	opts     ServerOptions
+	privacy  *privacyx.Registry
+	cms      *contentx.Client
+	links    *application.LinkService
+	sessions *session.Signer
 }
 
 // NewServer costruisce un nuovo Server HTTP.
@@ -67,8 +75,12 @@ func NewServer(opts ServerOptions) *Server {
 		opts.Logger = slog.Default()
 	}
 	s := &Server{
-		opts: opts,
-		cms:  newContentHubClient(opts.ContentHubURL, opts.ContentHubSpace, opts.ContentHubKey),
+		opts:     opts,
+		cms:      newContentHubClient(opts.ContentHubURL, opts.ContentHubSpace, opts.ContentHubKey),
+		sessions: newSessionSigner(opts.SessionSecret, opts.SecureCookies),
+	}
+	if opts.Store != nil {
+		s.links = application.NewLinkService(opts.Store)
 	}
 	s.privacy = s.buildPrivacyRegistry()
 	return s
@@ -123,6 +135,10 @@ func (s *Server) Router() http.Handler {
 	r.Get("/healthz", s.handleHealth)
 
 	r.Route("/api/v1", func(api chi.Router) {
+		// Rifiuta le scritture partite da altri siti, compresi gli altri sottodomini:
+		// SameSite=Lax da solo non basterebbe. Client non browser e webhook non sono toccati.
+		api.Use(http.NewCrossOriginProtection().Handler)
+
 		api.Get("/health", s.handleHealth)
 		api.Get("/cards/search", s.handleSearchCards)
 		api.Get("/cards/{oracle_id}", s.handleGetCardDetail)
@@ -131,15 +147,24 @@ func (s *Server) Router() http.Handler {
 		api.Get("/precons", s.handleListPrecons)
 		api.With(analyzeLimit).Post("/precons/evaluate", s.handleEvaluatePrecon)
 
-		api.Get("/alerts", s.handleListAlerts)
-		api.With(alertsLimit).Post("/alerts", s.handleCreateAlert)
-		api.With(alertsLimit).Delete("/alerts/{id}", s.handleDeleteAlert)
+		// Collegamento browser <-> chat Telegram con il codice monouso inviato dal bot (/start)
+		api.Get("/session", s.handleGetSession)
+		api.With(alertsLimit).Post("/session", s.handleCreateSession)
+		api.Delete("/session", s.handleDeleteSession)
 
-		// GDPR (gokit/privacyx): esportazione JSON e cancellazione completa per chat_id
-		api.Method(http.MethodGet, "/privacy/export", s.privacy.ExportHandler(chatIDFromQuery))
-		api.With(alertsLimit).Delete("/privacy/erase", s.handleEraseByChatID)
+		// Dati personali: il chat ID viene solo dalla sessione, mai dalla richiesta.
+		api.Group(func(own chi.Router) {
+			own.Use(s.requireSession)
+			own.Get("/alerts", s.handleListAlerts)
+			own.With(alertsLimit).Post("/alerts", s.handleCreateAlert)
+			own.With(alertsLimit).Delete("/alerts/{id}", s.handleDeleteAlert)
 
-		if s.opts.Bot != nil && s.opts.Bot.Enabled() {
+			// GDPR (gokit/privacyx): esportazione JSON e cancellazione completa
+			own.Method(http.MethodGet, "/privacy/export", s.privacy.ExportHandler(chatIDFromSession))
+			own.With(alertsLimit).Delete("/privacy/erase", s.handleErase)
+		})
+
+		if s.opts.TelegramWebhook && s.opts.Bot != nil && s.opts.Bot.Enabled() {
 			api.Post("/telegram/webhook", s.opts.Bot.WebhookHandler())
 		}
 	})
@@ -278,11 +303,7 @@ func (s *Server) handleEvaluatePrecon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
-	chatID := strings.TrimSpace(r.URL.Query().Get("chat_id"))
-	if chatID == "" {
-		httpx.Error(w, http.StatusBadRequest, "parametro chat_id obbligatorio")
-		return
-	}
+	chatID, _ := chatIDFromSession(r)
 	list, err := s.opts.AlertSvc.ListByChatID(r.Context(), chatID)
 	if err != nil {
 		writeDomainError(w, err)
@@ -297,6 +318,7 @@ func (s *Server) handleCreateAlert(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "payload JSON non valido: "+err.Error())
 		return
 	}
+	in.TelegramChatID, _ = chatIDFromSession(r)
 	wl, err := s.opts.AlertSvc.Create(r.Context(), in)
 	if err != nil {
 		writeDomainError(w, err)
@@ -313,7 +335,8 @@ func (s *Server) handleCreateAlert(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if err := s.opts.AlertSvc.Delete(r.Context(), id); err != nil {
+	chatID, _ := chatIDFromSession(r)
+	if err := s.opts.AlertSvc.Delete(r.Context(), chatID, id); err != nil {
 		writeDomainError(w, err)
 		return
 	}
