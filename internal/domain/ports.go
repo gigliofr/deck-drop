@@ -16,6 +16,8 @@ type CardRepository interface {
 	GetByOracleID(ctx context.Context, oracleID string) ([]Card, error)
 	GetByOracleIDs(ctx context.Context, oracleIDs []string) ([]Card, error)
 	FindByNames(ctx context.Context, lowerNames []string) ([]Card, error)
+	// FindPricesByNames è come FindByNames ma legge solo identità, prezzi e immagine: serve per leggere migliaia di carte.
+	FindPricesByNames(ctx context.Context, lowerNames []string) ([]Card, error)
 	FindBySetCollectors(ctx context.Context, keys []SetCollectorKey) ([]Card, error)
 	SearchAutocomplete(ctx context.Context, query string, limit int) ([]CardSearchResult, error)
 	ListTopDips(ctx context.Context, filter DipFilter) ([]Card, error)

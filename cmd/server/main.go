@@ -19,6 +19,7 @@ import (
 	"github.com/gigliofr/deck-drop/internal/application"
 	"github.com/gigliofr/deck-drop/internal/config"
 	"github.com/gigliofr/deck-drop/internal/domain"
+	"github.com/gigliofr/deck-drop/internal/precondata"
 	"github.com/gigliofr/gokit/analyticsx"
 	"github.com/gigliofr/gokit/httpx"
 	"github.com/gigliofr/gokit/logx"
@@ -73,7 +74,11 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	cardSvc := application.NewCardService(st)
 	deckSvc := application.NewDeckService(st)
-	preconSvc := application.NewPreconService(deckSvc)
+	precons, err := precondata.Catalog()
+	if err != nil {
+		return err
+	}
+	preconSvc := application.NewPreconService(st, precons)
 
 	// Inizializziamo il Bot Telegram e il servizio Alert collegati reciprocamente.
 	bot := telegram.NewBot(telegram.Config{
@@ -118,7 +123,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Ops:           ops,
 		OnComplete: func(etlCtx context.Context) error {
 			_, _, err := alertSvc.EvaluateAll(etlCtx)
-			return err
+			// Prepara subito i precon con i prezzi nuovi, così la prima visita non aspetta.
+			_, preconErr := preconSvc.ListEvaluated(etlCtx)
+			return errors.Join(err, preconErr)
 		},
 	})
 
@@ -132,6 +139,15 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("configurazione ETL_CRON %q non valida: %w", cfg.ETLCron, err)
 	}
 	scheduler.Start()
+	go func() {
+		warmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if list, err := preconSvc.ListEvaluated(warmCtx); err != nil {
+			log.Warn("precon non valutati all'avvio, si riprova alla prima richiesta", "err", err)
+		} else {
+			log.Info("precon valutati", "published", len(list), "catalog", len(precons))
+		}
+	}()
 	defer scheduler.Stop()
 
 	if cfg.ETLRunOnStartup {
@@ -177,7 +193,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 	log.Info("DeckDrop in ascolto", "addr", addr, "env", cfg.AppEnv, "etl_cron_utc", cfg.ETLCron)
 	ops.Started(cfg.AppVersion)
 
-	err := httpx.Run(ctx, srv, 15*time.Second)
+	err = httpx.Run(ctx, srv, 15*time.Second)
 	ops.Stopping("SIGTERM")
 	return err
 }

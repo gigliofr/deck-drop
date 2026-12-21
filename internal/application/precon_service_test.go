@@ -2,113 +2,165 @@ package application
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/gigliofr/deck-drop/internal/adapters/memory"
 	"github.com/gigliofr/deck-drop/internal/domain"
 )
 
-func preconTestService(t *testing.T) *PreconService {
+// countingStore conta le letture dei prezzi e può simulare un guasto del database.
+type countingStore struct {
+	*memory.Store
+	reads int
+	fail  bool
+}
+
+type countingCards struct {
+	domain.CardRepository
+	s *countingStore
+}
+
+func (s *countingStore) Cards() domain.CardRepository { return countingCards{s.Store.Cards(), s} }
+
+func (c countingCards) FindPricesByNames(ctx context.Context, names []string) ([]domain.Card, error) {
+	c.s.reads++
+	if c.s.fail {
+		return nil, errors.New("database non raggiungibile")
+	}
+	return c.CardRepository.FindPricesByNames(ctx, names)
+}
+
+var preconETL = time.Date(2026, 12, 21, 4, 18, 0, 0, time.UTC)
+
+func setETL(t *testing.T, st domain.Store, at time.Time) {
 	t.Helper()
-	st := memory.New()
+	if err := st.SystemState().SaveETLStatus(context.Background(), domain.ETLStatus{LastSuccessAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func preconStore(t *testing.T) *countingStore {
+	t.Helper()
+	st := &countingStore{Store: memory.New()}
+	card := func(id, name, set, num string, eur, foil float64) domain.Card {
+		return domain.Card{
+			ID: id, OracleID: "o-" + name, Name: name, SetCode: set, CollectorNumber: num, UpdatedAt: preconETL,
+			CurrentPrices: domain.CurrentPrices{EUR: eur, EURFoil: foil},
+		}
+	}
+	stale := card("vecchia", "Sol Ring", "old", "1", 0.01, 0)
+	stale.UpdatedAt = preconETL.AddDate(0, 0, -5)
 	if err := st.Cards().UpsertBatch(context.Background(), []domain.Card{
-		{ID: "c1", OracleID: "o1", Name: "Akroma's Will", SetCode: "lcc", CollectorNumber: "1", CurrentPrices: domain.CurrentPrices{EUR: 16.50}},
-		{ID: "c2", OracleID: "o2", Name: "Pantlaza, Sun-Favored", SetCode: "lcc", CollectorNumber: "4", CurrentPrices: domain.CurrentPrices{EUR: 4.50}},
-		{ID: "c3", OracleID: "o3", Name: "Chandra's Ignition", SetCode: "lcc", CollectorNumber: "2", CurrentPrices: domain.CurrentPrices{EUR: 12.00}},
-		{ID: "c4", OracleID: "o4", Name: "Sol Ring", SetCode: "lcc", CollectorNumber: "3", CurrentPrices: domain.CurrentPrices{EUR: 1.20}},
-		{ID: "c5", OracleID: "o5", Name: "Forest", SetCode: "lcc", CollectorNumber: "5", CurrentPrices: domain.CurrentPrices{EUR: 0.10}},
+		card("p1", "Pantlaza, Sun-Favored", "lcc", "4", 4.50, 9.00),
+		card("w1", "Akroma's Will", "lcc", "1", 16.50, 0),
+		card("w2", "Akroma's Will", "cmr", "3", 12.00, 30.00), // ristampa più economica
+		card("g1", "Beanstalk Giant // Fertile Footsteps", "lcc", "61", 3.00, 0),
+		card("s1", "Sol Ring", "lcc", "3", 1.20, 0),
+		card("f1", "Forest", "lci", "5", 0.10, 0),
+		stale,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return NewPreconService(NewDeckService(st))
+	setETL(t, st, preconETL)
+	return st
 }
 
-const preconTestCore = "1 Pantlaza, Sun-Favored\n1 Akroma's Will\n1 Chandra's Ignition\n1 Sol Ring\n"
+const preconCore = `1 Pantlaza, Sun-Favored (LCC) 4 *F*
+1 Akroma's Will (LCC) 1
+1 Beanstalk Giant // Fertile Footsteps (LCC) 61a
+1 Sol Ring (LCC) 3
+`
 
-func TestPreconEvaluateCustomCompleteList(t *testing.T) {
-	ev, err := preconTestService(t).EvaluateCustom(context.Background(), EvaluatePreconInput{
-		Name: "Test Dino Precon", SealedPriceEUR: 25.00, Decklist: preconTestCore + "96 Forest",
+func TestPreconRebuildAndResaleAreDistinct(t *testing.T) {
+	svc := NewPreconService(preconStore(t), []domain.PreconDeck{
+		{ID: "dino", Name: "Dino", CommanderName: "Pantlaza, Sun-Favored", Decklist: preconCore + "96 Forest (LCI) 5"},
 	})
-	if err != nil {
-		t.Fatalf("EvaluateCustom: %v", err)
+	list, err := svc.ListEvaluated(context.Background())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("lista: %v %v", list, err)
 	}
-	// 4.50 + 16.50 + 12.00 + 1.20 + 96*0.10 = 43.80; carte >= 2€ = 33.00 > 25.00 -> strong_buy
-	if ev.TotalSinglesEUR != 43.80 || ev.CardsOver2EUR != 33.00 {
-		t.Fatalf("totali inattesi: singles=%.2f over2=%.2f", ev.TotalSinglesEUR, ev.CardsOver2EUR)
+	ev := list[0]
+	// Rifarlo: 4.50 + 12.00 (ristampa) + 3.00 + 1.20 + 9.60; il Sol Ring con prezzo vecchio non conta.
+	if ev.RebuildCostEUR != 30.30 {
+		t.Errorf("costo per rifarlo %.2f, atteso 30.30", ev.RebuildCostEUR)
 	}
-	if ev.Verdict != domain.VerdictStrongBuy || ev.ListedCards != 100 || ev.ROIPct != 75.2 {
-		t.Fatalf("valutazione inattesa: %+v", ev)
+	// Rivendita: 9.00 (foil) + 16.50 (stampa esatta) + 3.00 (61a -> 61) + 1.20 + 9.60
+	if ev.ResaleValueEUR == nil || *ev.ResaleValueEUR != 39.30 {
+		t.Errorf("valore di rivendita %v, atteso 39.30", ev.ResaleValueEUR)
+	}
+	if ev.CardsOver2EUR != 28.50 || ev.TopCards[0].Name != "Akroma's Will" {
+		t.Errorf("carte principali: %.2f %+v", ev.CardsOver2EUR, ev.TopCards)
+	}
+	if ev.Verdict != "" || ev.SealedPriceEUR != 0 || ev.ROIPct != 0 {
+		t.Errorf("senza prezzo del sigillato non deve esserci un giudizio: %+v", ev)
 	}
 }
 
-func TestPreconNoVerdictWithoutFullPricedList(t *testing.T) {
-	svc := preconTestService(t)
-	cases := []struct {
-		name, list string
-		incomplete bool
-	}{
-		{"4 carte", preconTestCore, true},
-		{"99 carte", preconTestCore + "95 Forest", true},
-		{"101 carte", preconTestCore + "97 Forest", true},
-		{"2 senza prezzo", preconTestCore + "94 Forest\n2 Carta Inesistente", false},
-		{"3 senza prezzo", preconTestCore + "93 Forest\n3 Carta Inesistente", true},
+func TestPreconCatalogIsComputedOncePerETL(t *testing.T) {
+	st := preconStore(t)
+	svc := NewPreconService(st, []domain.PreconDeck{{ID: "dino", Decklist: preconCore + "96 Forest"}})
+	ctx := context.Background()
+	for range 3 {
+		if out, err := svc.ListEvaluated(ctx); err != nil || len(out) != 1 {
+			t.Fatalf("%v %v", out, err)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ev, err := svc.EvaluateCustom(context.Background(), EvaluatePreconInput{SealedPriceEUR: 25, Decklist: tc.list})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ev.Verdict == domain.VerdictIncomplete; got != tc.incomplete {
-				t.Fatalf("incomplete=%v, atteso %v (%+v)", got, tc.incomplete, ev)
-			}
-			if tc.incomplete && (ev.ROIPct != 0 || ev.NetSpreadEUR != 0 || ev.ValueRatio != 0) {
-				t.Fatalf("una lista incompleta non deve esporre ROI o spread: %+v", ev)
-			}
-		})
+	if st.reads != 1 {
+		t.Fatalf("letture dal database: %d, attesa 1", st.reads)
+	}
+
+	st.fail = true
+	setETL(t, st, preconETL.Add(24*time.Hour))
+	if out, err := svc.ListEvaluated(ctx); err != nil || len(out) != 1 {
+		t.Fatalf("con il database giù devono restare i valori precedenti: %v %v", out, err)
+	}
+	st.fail = false
+	if _, err := svc.ListEvaluated(ctx); err != nil || st.reads != 3 {
+		t.Fatalf("dopo il guasto si deve ricalcolare: letture %d, err %v", st.reads, err)
 	}
 }
 
 func TestPreconCatalogPublishesOnlyCompleteLists(t *testing.T) {
-	svc := preconTestService(t)
-	svc.catalog = []domain.PreconDeck{
-		{ID: "corto", SealedPriceEUR: 25, Decklist: preconTestCore},
-		{ID: "senza-prezzi", SealedPriceEUR: 25, Decklist: preconTestCore + "80 Forest\n16 Carta Inesistente"},
-		{ID: "completo", SealedPriceEUR: 25, Decklist: preconTestCore + "96 Forest"},
-	}
+	svc := NewPreconService(preconStore(t), []domain.PreconDeck{
+		{ID: "corto", Decklist: preconCore},
+		{ID: "senza-prezzi", Decklist: preconCore + "80 Forest\n16 Carta Inesistente"},
+		{ID: "completo", Decklist: preconCore + "94 Forest\n2 Carta Inesistente"},
+	})
 	out, err := svc.ListEvaluated(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out) != 1 || out[0].ID != "completo" {
-		t.Fatalf("attesa solo la lista completa, ottenuto %+v", out)
+	if err != nil || len(out) != 1 || out[0].ID != "completo" {
+		t.Fatalf("attesa solo la lista completa: %+v %v", out, err)
 	}
 }
 
-// Con tutte le carte del catalogo reale a prezzo pieno, ogni precon pubblicato deve avere 100 carte.
-func TestDefaultPreconCatalogNeverPublishesPartialLists(t *testing.T) {
-	st := memory.New()
-	var cards []domain.Card
-	seen := map[string]bool{}
-	for _, p := range domain.DefaultPreconCatalog() {
-		for _, e := range domain.ParseDecklist(p.Decklist) {
-			if !seen[strings.ToLower(e.Name)] {
-				seen[strings.ToLower(e.Name)] = true
-				id := fmt.Sprintf("k%d", len(cards))
-				cards = append(cards, domain.Card{ID: id, OracleID: "o" + id, Name: e.Name, CurrentPrices: domain.CurrentPrices{EUR: 5}})
-			}
+func TestPreconEvaluateCustom(t *testing.T) {
+	svc := NewPreconService(preconStore(t), nil)
+	eval := func(list string) *domain.PreconEvaluation {
+		t.Helper()
+		ev, err := svc.EvaluateCustom(context.Background(), EvaluatePreconInput{SealedPriceEUR: 25, Decklist: list})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+
+	full := eval(preconCore + "96 Forest (LCI) 5")
+	if full.Verdict != domain.VerdictStrongBuy || full.NetSpreadEUR != 5.30 || full.ROIPct != 21.2 {
+		t.Errorf("lista completa: %+v", full)
+	}
+	if plain := eval("1 Akroma's Will\n99 Forest"); plain.ResaleValueEUR != nil || plain.Verdict == domain.VerdictIncomplete {
+		t.Errorf("senza stampe indicate il valore di rivendita non si conosce: %+v", plain)
+	}
+	for name, list := range map[string]string{
+		"99 carte": preconCore + "95 Forest", "101 carte": preconCore + "97 Forest",
+		"3 senza prezzo": preconCore + "93 Forest\n3 Carta Inesistente",
+	} {
+		if ev := eval(list); ev.Verdict != domain.VerdictIncomplete || ev.ROIPct != 0 || ev.NetSpreadEUR != 0 {
+			t.Errorf("%s: %+v", name, ev)
 		}
 	}
-	_ = st.Cards().UpsertBatch(context.Background(), cards)
-	out, err := NewPreconService(NewDeckService(st)).ListEvaluated(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ev := range out {
-		if ev.ListedCards != domain.PreconDeckSize {
-			t.Errorf("%s pubblicato con %d carte", ev.ID, ev.ListedCards)
-		}
+	if _, err := svc.EvaluateCustom(context.Background(), EvaluatePreconInput{SealedPriceEUR: 25, Decklist: "100 Carta Inesistente"}); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("lista sconosciuta: %v", err)
 	}
 }

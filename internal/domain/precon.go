@@ -1,20 +1,15 @@
 package domain
 
-import "time"
-
-// PreconDeck rappresenta un mazzo pre-costruito sigillato (es. Commander Precon) con il suo prezzo di riferimento EUR.
+// PreconDeck è un mazzo Commander precostruito con la lista completa, stampe e finiture comprese.
 type PreconDeck struct {
-	ID                   string    `bson:"_id" json:"id"`
-	Name                 string    `bson:"name" json:"name"`
-	ReleaseName          string    `bson:"release_name" json:"release_name"`
-	SetCode              string    `bson:"set_code" json:"set_code"`
-	ReleaseYear          int       `bson:"release_year" json:"release_year"`
-	Colors               []string  `bson:"colors" json:"colors"`
-	CommanderName        string    `bson:"commander_name" json:"commander_name"`
-	SealedPriceEUR       float64   `bson:"sealed_price_eur" json:"sealed_price_eur"`
-	CardmarketProductURI string    `bson:"cardmarket_product_uri,omitempty" json:"cardmarket_product_uri,omitempty"`
-	Decklist             string    `bson:"decklist" json:"decklist,omitempty"`
-	UpdatedAt            time.Time `bson:"updated_at" json:"updated_at"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ReleaseName   string `json:"release_name"`
+	SetCode       string `json:"set_code"`
+	ReleasedAt    string `json:"released_at"` // YYYY-MM-DD
+	CommanderName string `json:"commander_name"`
+	// Decklist in formato Arena/Moxfield: "1 Sol Ring (BLC) 129", con "*F*" per le foil.
+	Decklist string `json:"decklist"`
 }
 
 // PreconTopCard riassume una singola carta "chase" ad alto valore contenuta nel precon.
@@ -61,152 +56,35 @@ func CountCards(entries []ParsedDeckEntry) int {
 	return total
 }
 
-// PreconEvaluation confronta il costo sigillato EUR con il valore totale delle singole carte e l'EV realizzabile (>= €2).
-// Con Verdict = incomplete i totali sono parziali e spread, ratio e ROI restano a zero.
-type PreconEvaluation struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	ReleaseName          string          `json:"release_name,omitempty"`
-	SetCode              string          `json:"set_code,omitempty"`
-	ReleaseYear          int             `json:"release_year,omitempty"`
-	Colors               []string        `json:"colors,omitempty"`
-	CommanderName        string          `json:"commander_name,omitempty"`
-	CommanderImageURI    string          `json:"commander_image_uri,omitempty"`
-	CardmarketProductURI string          `json:"cardmarket_product_uri,omitempty"`
-	SealedPriceEUR       float64         `json:"sealed_price_eur"`
-	TotalSinglesEUR      float64         `json:"total_singles_eur"`
-	CardsOver2EUR        float64         `json:"cards_over_2_eur"`
-	ListedCards          int             `json:"listed_cards"`
-	ResolvedCards        int             `json:"resolved_cards"`
-	Unresolved           []string        `json:"unresolved,omitempty"`
-	NetSpreadEUR         float64         `json:"net_spread_eur"`
-	RealizableSpreadEUR  float64         `json:"realizable_spread_eur"`
-	ValueRatio           float64         `json:"value_ratio"`
-	ROIPct               float64         `json:"roi_pct"`
-	Verdict              PreconVerdict   `json:"verdict"`
-	TopCards             []PreconTopCard `json:"top_cards"`
-}
+// PreconMinExactShare è la quota minima di carte con prezzo della stampa esatta per mostrare il valore di rivendita.
+const PreconMinExactShare = 0.9
 
-// DefaultPreconCatalog fornisce una selezione curata di mazzi Commander pre-costruiti popolari
-// valutati dinamicamente sui prezzi EUR correnti delle singole carte Scryfall/Cardmarket.
-func DefaultPreconCatalog() []PreconDeck {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	return []PreconDeck{
-		{
-			ID:                   "blc-squirreled-away",
-			Name:                 "Squirreled Away",
-			ReleaseName:          "Bloomburrow Commander",
-			SetCode:              "blc",
-			ReleaseYear:          2024,
-			Colors:               []string{"B", "G"},
-			CommanderName:        "Hazel of the Rootbloom",
-			SealedPriceEUR:       54.90,
-			CardmarketProductURI: "https://www.cardmarket.com/en/Magic/Products/Preconstructed-Decks/Bloomburrow-Commander-Squirreled-Away-Deck",
-			UpdatedAt:            now,
-			Decklist: `Commander
-1 Hazel of the Rootbloom
-Deck
-1 Chatterfang, Squirrel General
-1 Saw in Half
-1 Swarmyard
-1 Skullclamp
-1 Beast Within
-1 Feed the Swarm
-1 Arcane Signet
-1 Sol Ring
-1 Command Tower
-12 Swamp
-12 Forest`,
-		},
-		{
-			ID:                   "dsc-endless-punishment",
-			Name:                 "Endless Punishment",
-			ReleaseName:          "Duskmourn: House of Horror Commander",
-			SetCode:              "dsc",
-			ReleaseYear:          2024,
-			Colors:               []string{"B", "R"},
-			CommanderName:        "Valgavoth, Harrower of Souls",
-			SealedPriceEUR:       64.90,
-			CardmarketProductURI: "https://www.cardmarket.com/en/Magic/Products/Preconstructed-Decks/Duskmourn-House-of-Horror-Commander-Endless-Punishment-Deck",
-			UpdatedAt:            now,
-			Decklist: `Commander
-1 Valgavoth, Harrower of Souls
-Deck
-1 The Lord of Pain
-1 Brash Taunter
-1 Blood Artist
-1 Blasphemous Act
-1 Chaos Warp
-1 Rakdos Charm
-1 Feed the Swarm
-1 Lightning Bolt
-1 Thoughtseize
-1 Fatal Push
-1 Sol Ring
-1 Arcane Signet
-1 Talisman of Indulgence
-1 Command Tower
-1 Dragonskull Summit
-13 Swamp
-12 Mountain`,
-		},
-		{
-			ID:                   "lcc-velociramptor",
-			Name:                 "Veloci-ramp-tor",
-			ReleaseName:          "The Lost Caverns of Ixalan Commander",
-			SetCode:              "lcc",
-			ReleaseYear:          2023,
-			Colors:               []string{"R", "G", "W"},
-			CommanderName:        "Pantlaza, Sun-Favored",
-			SealedPriceEUR:       59.90,
-			CardmarketProductURI: "https://www.cardmarket.com/en/Magic/Products/Preconstructed-Decks/The-Lost-Caverns-of-Ixalan-Commander-Veloci-ramp-tor-Deck",
-			UpdatedAt:            now,
-			Decklist: `Commander
-1 Pantlaza, Sun-Favored
-Deck
-1 Akroma's Will
-1 Chandra's Ignition
-1 Zacama, Primal Calamity
-1 Apex Altisaur
-1 Rhythm of the Wild
-1 Farseek
-1 Cultivate
-1 Path to Exile
-1 Generous Gift
-1 Sol Ring
-1 Arcane Signet
-1 Command Tower
-1 Jungle Shrine
-1 Canopy Vista
-1 Cinder Glade`,
-		},
-		{
-			ID:                   "ltc-hosts-of-mordor",
-			Name:                 "The Hosts of Mordor",
-			ReleaseName:          "Tales of Middle-earth Commander",
-			SetCode:              "ltc",
-			ReleaseYear:          2023,
-			Colors:               []string{"U", "B", "R"},
-			CommanderName:        "Sauron, Lord of the Rings",
-			SealedPriceEUR:       58.00,
-			CardmarketProductURI: "https://www.cardmarket.com/en/Magic/Products/Preconstructed-Decks/The-Lord-of-the-Rings-Tales-of-Middle-earth-Commander-The-Hosts-of-Mordor-Deck",
-			UpdatedAt:            now,
-			Decklist: `Commander
-1 Sauron, Lord of the Rings
-Deck
-1 Cavern-Hoard Dragon
-1 Reanimate
-1 Toxic Deluge
-1 Blasphemous Act
-1 Orcish Bowmasters
-1 Anger
-1 Living Death
-1 Sol Ring
-1 Arcane Signet
-1 Command Tower
-1 Crumbling Necropolis
-1 Sulfur Falls
-1 Dragonskull Summit`,
-		},
-	}
+// PreconEvaluation dà i due valori di un precon, che rispondono a domande diverse:
+//   - RebuildCostEUR: quanto costa rifarlo comprando le singole nella stampa più economica.
+//     Se la scatola costa meno, conviene la scatola;
+//   - ResaleValueEUR: quanto valgono le stampe esatte che si trovano nella scatola.
+//
+// Verdict, spread, ratio e ROI ci sono solo se si conosce il prezzo del sigillato e la lista è completa.
+type PreconEvaluation struct {
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	ReleaseName          string  `json:"release_name,omitempty"`
+	SetCode              string  `json:"set_code,omitempty"`
+	ReleasedAt           string  `json:"released_at,omitempty"`
+	CommanderName        string  `json:"commander_name,omitempty"`
+	CommanderImageURI    string  `json:"commander_image_uri,omitempty"`
+	CardmarketProductURI string  `json:"cardmarket_product_uri,omitempty"`
+	RebuildCostEUR       float64 `json:"rebuild_cost_eur"`
+	// ResaleValueEUR è assente se troppe stampe esatte non hanno un prezzo.
+	ResaleValueEUR *float64        `json:"resale_value_eur,omitempty"`
+	CardsOver2EUR  float64         `json:"cards_over_2_eur"`
+	ListedCards    int             `json:"listed_cards"`
+	ResolvedCards  int             `json:"resolved_cards"`
+	Unresolved     []string        `json:"unresolved,omitempty"`
+	SealedPriceEUR float64         `json:"sealed_price_eur,omitempty"`
+	NetSpreadEUR   float64         `json:"net_spread_eur,omitempty"`
+	ValueRatio     float64         `json:"value_ratio,omitempty"`
+	ROIPct         float64         `json:"roi_pct,omitempty"`
+	Verdict        PreconVerdict   `json:"verdict,omitempty"`
+	TopCards       []PreconTopCard `json:"top_cards"`
 }

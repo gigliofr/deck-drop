@@ -156,21 +156,22 @@ export interface PreconEvaluation {
   name: string;
   release_name?: string;
   set_code?: string;
-  release_year?: number;
-  colors?: string[];
+  released_at?: string;
   commander_name?: string;
   commander_image_uri?: string;
   cardmarket_product_uri?: string;
-  sealed_price_eur: number;
-  total_singles_eur: number;
+  /** Costo per rifarlo con le stampe più economiche: sotto questo prezzo conviene la scatola. */
+  rebuild_cost_eur: number;
+  /** Valore delle stampe esatte contenute; assente se troppe non hanno un prezzo. */
+  resale_value_eur?: number;
   cards_over_2_eur: number;
   listed_cards: number;
   resolved_cards: number;
   unresolved?: string[];
-  net_spread_eur: number;
-  realizable_spread_eur: number;
-  value_ratio: number;
-  roi_pct: number;
-  verdict: PreconVerdict;
+  sealed_price_eur?: number;
+  net_spread_eur?: number;
+  value_ratio?: number;
+  roi_pct?: number;
+  verdict?: PreconVerdict;
   top_cards: PreconTopCard[];
 }
