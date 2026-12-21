@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCircle2, ExternalLink, Send, Trash2, X } from 'lucide-react';
-import { api, formatEUR } from '../api';
+import { Bell, CheckCircle2, ExternalLink, Link2, Send, Trash2, X } from 'lucide-react';
+import { ApiError, api, formatEUR } from '../api';
+import { extractCode } from '../session';
 import type { Watchlist, WatchlistItem } from '../types';
 
 export interface AlertDraft {
@@ -13,21 +14,26 @@ export interface AlertDraft {
 interface AlertModalProps {
   open: boolean;
   draft: AlertDraft | null;
-  savedChatId: string;
+  connected: boolean;
+  linkError?: string;
   botUsername?: string;
-  onSaveChatId: (chatId: string) => void;
+  onConnectedChange: (connected: boolean) => void;
   onClose: () => void;
 }
 
 export default function AlertModal({
   open,
   draft,
-  savedChatId,
+  connected,
+  linkError,
   botUsername,
-  onSaveChatId,
+  onConnectedChange,
   onClose,
 }: AlertModalProps) {
-  const [chatId, setChatId] = useState(savedChatId);
+  const [code, setCode] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [accountError, setAccountError] = useState('');
+  const [confirmErase, setConfirmErase] = useState(false);
   const [name, setName] = useState('');
   const [targetPrice, setTargetPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -35,10 +41,6 @@ export default function AlertModal({
   const [createdOk, setCreatedOk] = useState(false);
   const [activeAlerts, setActiveAlerts] = useState<Watchlist[]>([]);
   const [loadingList, setLoadingList] = useState(false);
-
-  useEffect(() => {
-    setChatId(savedChatId);
-  }, [savedChatId]);
 
   useEffect(() => {
     if (draft) {
@@ -51,14 +53,29 @@ export default function AlertModal({
   }, [draft]);
 
   useEffect(() => {
-    if (!open || !chatId.trim()) return;
+    if (!connected) {
+      setActiveAlerts([]);
+      return;
+    }
+    if (!open) return;
     setLoadingList(true);
     api
-      .listAlerts(chatId.trim())
+      .listAlerts()
       .then(setActiveAlerts)
-      .catch(() => {})
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) onConnectedChange(false);
+        else setAccountError('Could not load your alerts. Please try again.');
+      })
       .finally(() => setLoadingList(false));
-  }, [open, chatId, createdOk]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, connected, createdOk]);
+
+  useEffect(() => {
+    if (!open) {
+      setAccountError('');
+      setConfirmErase(false);
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -71,12 +88,7 @@ export default function AlertModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft) return;
-    const trimmedChat = chatId.trim();
     const numericTarget = Number.parseFloat(targetPrice);
-    if (!trimmedChat) {
-      setError('Inserisci il tuo Telegram Chat ID (invia /start al bot per ottenerlo).');
-      return;
-    }
     if (!Number.isFinite(numericTarget) || numericTarget <= 0) {
       setError('Inserisci un prezzo target in Euro valido (> 0).');
       return;
@@ -86,15 +98,14 @@ export default function AlertModal({
     setError('');
     try {
       await api.createAlert({
-        telegram_chat_id: trimmedChat,
         type: draft.type,
         name: name.trim() || draft.name,
         target_price_eur: numericTarget,
         items: draft.items,
       });
-      onSaveChatId(trimmedChat);
       setCreatedOk(true);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onConnectedChange(false);
       setError(err instanceof Error ? err.message : 'Creazione alert fallita');
     } finally {
       setSubmitting(false);
@@ -105,8 +116,37 @@ export default function AlertModal({
     try {
       await api.deleteAlert(id);
       setActiveAlerts((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onConnectedChange(false);
+      else setAccountError('Could not delete the alert. Please try again.');
+    }
+  };
+
+  const handleConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setConnecting(true);
+    setAccountError('');
+    try {
+      await api.connect(extractCode(code));
+      setCode('');
+      setError('');
+      onConnectedChange(true);
+    } catch (err) {
+      setAccountError(err instanceof Error ? err.message : 'Connection failed');
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const runAccountAction = async (action: () => Promise<unknown>) => {
+    setAccountError('');
+    try {
+      await action();
+      setConfirmErase(false);
+      setCreatedOk(false);
+      onConnectedChange(false);
     } catch {
-      // ignore
+      setAccountError('Something went wrong. Please try again.');
     }
   };
 
@@ -140,7 +180,60 @@ export default function AlertModal({
           </div>
         </div>
 
-        {draft && (
+        {!connected && (
+          <form
+            onSubmit={handleConnect}
+            className="mt-5 space-y-3 rounded-xl border border-sky-500/30 bg-sky-500/5 p-4"
+          >
+            <h3 className="text-sm font-semibold text-zinc-100">Connect Telegram</h3>
+            <p className="text-xs text-zinc-400">
+              Send /start to the bot, then open the link it sends you or paste the code here. The
+              code works once and expires after 10 minutes.
+            </p>
+            {botUsername && (
+              <a
+                href={`https://t.me/${botUsername}?start=connect`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-400 hover:text-sky-300"
+              >
+                Open @{botUsername}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="Paste code or link"
+                aria-label="Telegram connection code"
+                autoComplete="off"
+                className="min-w-0 flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                required
+              />
+              <button
+                type="submit"
+                disabled={connecting}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-sky-400 disabled:opacity-50"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {connecting ? 'Connecting...' : 'Connect'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {(accountError || linkError) && (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-300"
+          >
+            {accountError || linkError}
+          </div>
+        )}
+
+        {draft && connected && (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4 border-b border-zinc-800/80 pb-5">
             <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5">
               <div className="flex items-center justify-between text-xs text-zinc-400">
@@ -187,36 +280,6 @@ export default function AlertModal({
               />
             </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-medium text-zinc-300">Telegram Chat ID</label>
-                {botUsername ? (
-                  <a
-                    href={`https://t.me/${botUsername}?start=connect`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300"
-                  >
-                    Open @{botUsername} (/start)
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                ) : (
-                  <span className="text-[11px] text-zinc-500">Send /start to the Telegram Bot</span>
-                )}
-              </div>
-              <input
-                type="text"
-                value={chatId}
-                onChange={(e) => {
-                  setChatId(e.target.value);
-                  onSaveChatId(e.target.value.trim());
-                }}
-                placeholder="e.g. 123456789"
-                className="mt-1.5 w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 font-mono text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
-                required
-              />
-            </div>
-
             {error && (
               <div className="rounded-xl border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-300">
                 {error}
@@ -245,29 +308,17 @@ export default function AlertModal({
         <div className="mt-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Active Watches for Chat ID
+              Your Active Alerts
             </h3>
-            {!draft && (
-              <input
-                type="text"
-                value={chatId}
-                onChange={(e) => {
-                  setChatId(e.target.value);
-                  onSaveChatId(e.target.value.trim());
-                }}
-                placeholder="Paste Telegram Chat ID..."
-                className="w-44 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-200 focus:border-emerald-500 focus:outline-none"
-              />
-            )}
           </div>
 
           {loadingList ? (
             <p className="text-xs text-zinc-500">Loading active watches...</p>
           ) : activeAlerts.length === 0 ? (
             <p className="rounded-xl border border-zinc-800/70 bg-zinc-900/30 p-3 text-xs text-zinc-500">
-              {chatId.trim()
-                ? 'No active alerts for this Telegram Chat ID yet.'
-                : 'Enter your Telegram Chat ID to view or remove your active price alerts.'}
+              {connected
+                ? 'No active alerts yet.'
+                : 'Connect Telegram to create, view or remove your price alerts.'}
             </p>
           ) : (
             <div className="space-y-2">
@@ -298,6 +349,48 @@ export default function AlertModal({
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {connected && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
+              <a href="/api/v1/privacy/export" className="hover:text-zinc-100">
+                Download my data
+              </a>
+              <button
+                type="button"
+                onClick={() => runAccountAction(api.disconnect)}
+                className="hover:text-zinc-100"
+              >
+                Disconnect
+              </button>
+              {confirmErase ? (
+                <span className="flex items-center gap-2 text-rose-300">
+                  Delete all your alerts?
+                  <button
+                    type="button"
+                    onClick={() => runAccountAction(api.eraseMyData)}
+                    className="font-bold hover:text-rose-200"
+                  >
+                    Yes, delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmErase(false)}
+                    className="text-zinc-400 hover:text-zinc-100"
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmErase(true)}
+                  className="hover:text-rose-300"
+                >
+                  Delete all my data
+                </button>
+              )}
             </div>
           )}
         </div>

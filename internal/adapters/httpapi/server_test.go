@@ -96,6 +96,8 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 		DeckSvc:  deckSvc,
 		AlertSvc: alertSvc,
 		Bot:      bot,
+
+		TelegramWebhook: true,
 	})
 	router := srv.Router()
 
@@ -125,8 +127,10 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 	}
 
 	// 4. POST /api/v1/alerts + EvaluateAll (con verifica cooldown 24h)
-	alertBody := `{"telegram_chat_id":"998877","type":"card","name":"Sheoldred, the Apocalypse","target_price_eur":50.00,"items":[{"oracle_id":"ora-sheoldred","quantity":1}]}`
+	cookie := connectChat(t, router, st, "998877")
+	alertBody := `{"type":"card","name":"Sheoldred, the Apocalypse","target_price_eur":50.00,"items":[{"oracle_id":"ora-sheoldred","quantity":1}]}`
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/alerts", bytes.NewBufferString(alertBody))
+	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -158,6 +162,7 @@ func TestRESTEndpointsAndAlertEvaluation(t *testing.T) {
 
 	// 6. DELETE /api/v1/alerts/{id}
 	req = httptest.NewRequest(http.MethodDelete, "/api/v1/alerts/"+created.ID, nil)
+	req.AddCookie(cookie)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {

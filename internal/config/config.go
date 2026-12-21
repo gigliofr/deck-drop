@@ -34,6 +34,8 @@ type Config struct {
 	TelegramBotUsername   string
 	TelegramMode          string // "polling" (default) | "webhook" | "disabled"
 	TelegramWebhookSecret string
+	// SessionSecret firma i cookie di sessione; se vuoto la chiave deriva da TelegramBotToken.
+	SessionSecret string
 
 	PrivacyControllerName string
 	PrivacyContactEmail   string
@@ -90,6 +92,7 @@ func Load() Config {
 		TelegramBotUsername:       strings.TrimPrefix(envx.String("TELEGRAM_BOT_USERNAME", ""), "@"),
 		TelegramMode:              strings.ToLower(envx.String("TELEGRAM_MODE", "polling")),
 		TelegramWebhookSecret:     envx.String("TELEGRAM_WEBHOOK_SECRET", ""),
+		SessionSecret:             envx.String("SESSION_SECRET", ""),
 		PrivacyControllerName:     envx.String("PRIVACY_CONTROLLER_NAME", "Francesco Giglio"),
 		PrivacyContactEmail:       envx.First("PRIVACY_CONTACT_EMAIL", "PRIVACY_CONTACT", "SUPPORT_EMAIL"),
 		ContentHubURL:             envx.String("CONTENT_HUB_URL", ""),

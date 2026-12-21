@@ -10,6 +10,15 @@ import type {
   WatchlistItem,
 } from './types';
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: {
@@ -25,7 +34,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `HTTP ${res.status}`);
+    throw new ApiError(data?.error || `HTTP ${res.status}`, res.status);
   }
   return data as T;
 }
@@ -67,15 +76,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listAlerts: async (chatId: string): Promise<Watchlist[]> => {
-    const res = await request<{ items: Watchlist[] }>(
-      `/api/v1/alerts?chat_id=${encodeURIComponent(chatId)}`
-    );
+  getSession: () => request<{ connected: boolean }>('/api/v1/session'),
+
+  connect: (code: string) =>
+    request<{ connected: boolean }>('/api/v1/session', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  disconnect: () => request<void>('/api/v1/session', { method: 'DELETE' }),
+
+  eraseMyData: () => request<{ ok: boolean }>('/api/v1/privacy/erase', { method: 'DELETE' }),
+
+  listAlerts: async (): Promise<Watchlist[]> => {
+    const res = await request<{ items: Watchlist[] | null }>('/api/v1/alerts');
     return res.items || [];
   },
 
   createAlert: (payload: {
-    telegram_chat_id: string;
     type: 'card' | 'deck';
     name: string;
     target_price_eur: number;

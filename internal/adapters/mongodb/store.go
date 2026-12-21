@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gigliofr/deck-drop/internal/domain"
+	"github.com/gigliofr/gokit/authx/onetime"
 	"github.com/gigliofr/gokit/mongox"
 	"github.com/gigliofr/gokit/privacyx"
 	"go.mongodb.org/mongo-driver/bson"
@@ -22,6 +23,7 @@ const (
 	collPriceHistory = "price_history"
 	collWatchlists   = "watchlists"
 	collSystemState  = "system_state"
+	collLinkTokens   = "link_tokens"
 	etlStateDocID    = "scryfall_etl"
 )
 
@@ -48,6 +50,7 @@ type MongoStore struct {
 	priceHistory *priceHistoryRepo
 	watchlists   *watchlistRepo
 	systemState  *systemStateRepo
+	linkTokens   *linkTokenRepo
 }
 
 // New crea un MongoStore e garantisce tutti gli indici operativi + TTL retention.
@@ -82,6 +85,17 @@ func New(ctx context.Context, client *mongo.Client, dbName string, retentionDays
 			{Keys: bson.D{{Key: "telegram_chat_id", Value: 1}, {Key: "active", Value: 1}}},
 			{Keys: bson.D{{Key: "active", Value: 1}}},
 		},
+		collLinkTokens: {
+			{
+				Keys:    bson.D{{Key: "purpose", Value: 1}, {Key: "hash", Value: 1}},
+				Options: options.Index().SetUnique(true).SetName("uniq_purpose_hash"),
+			},
+			{
+				// I codici mai usati spariscono da soli alla scadenza.
+				Keys:    bson.D{{Key: "expires_at", Value: 1}},
+				Options: options.Index().SetExpireAfterSeconds(0).SetName("ttl_expires_at"),
+			},
+		},
 	}
 
 	if err := mongox.EnsureIndexes(ctx, db, idx); err != nil {
@@ -98,6 +112,7 @@ func New(ctx context.Context, client *mongo.Client, dbName string, retentionDays
 		priceHistory: &priceHistoryRepo{coll: db.Collection(collPriceHistory)},
 		watchlists:   &watchlistRepo{coll: db.Collection(collWatchlists)},
 		systemState:  &systemStateRepo{coll: db.Collection(collSystemState)},
+		linkTokens:   &linkTokenRepo{coll: db.Collection(collLinkTokens)},
 	}, nil
 }
 
@@ -105,6 +120,7 @@ func (s *MongoStore) Cards() domain.CardRepository                { return s.car
 func (s *MongoStore) PriceHistory() domain.PriceHistoryRepository { return s.priceHistory }
 func (s *MongoStore) Watchlists() domain.WatchlistRepository      { return s.watchlists }
 func (s *MongoStore) SystemState() domain.SystemStateRepository   { return s.systemState }
+func (s *MongoStore) LinkTokens() onetime.Store                   { return s.linkTokens }
 func (s *MongoStore) Ping(ctx context.Context) error              { return mongox.Ping(ctx, s.client) }
 
 // ---------------------------------------------------------------------------
@@ -622,8 +638,8 @@ func (r *watchlistRepo) UpdateEvaluation(ctx context.Context, id string, lastKno
 	return nil
 }
 
-func (r *watchlistRepo) Delete(ctx context.Context, id string) error {
-	res, err := r.coll.DeleteOne(ctx, bson.M{"_id": id})
+func (r *watchlistRepo) Delete(ctx context.Context, chatID, id string) error {
+	res, err := r.coll.DeleteOne(ctx, bson.M{"_id": id, "telegram_chat_id": chatID})
 	if err != nil {
 		return err
 	}
@@ -631,6 +647,29 @@ func (r *watchlistRepo) Delete(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Codici monouso (gokit/authx/onetime)
+// ---------------------------------------------------------------------------
+
+type linkTokenRepo struct {
+	coll *mongo.Collection
+}
+
+func (r *linkTokenRepo) Save(ctx context.Context, rec onetime.Record) error {
+	_, err := r.coll.InsertOne(ctx, rec)
+	return err
+}
+
+// Take legge e cancella in un solo passo: due richieste contemporanee non possono usare lo stesso codice.
+func (r *linkTokenRepo) Take(ctx context.Context, purpose, hash string) (onetime.Record, error) {
+	var rec onetime.Record
+	err := r.coll.FindOneAndDelete(ctx, bson.M{"purpose": purpose, "hash": hash}).Decode(&rec)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return onetime.Record{}, onetime.ErrNotFound
+	}
+	return rec, err
 }
 
 // ---------------------------------------------------------------------------

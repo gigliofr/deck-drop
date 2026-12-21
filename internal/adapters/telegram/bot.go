@@ -31,6 +31,7 @@ type Bot struct {
 	cardSvc       *application.CardService
 	preconSvc     *application.PreconService
 	alertSvc      *application.AlertService
+	linkSvc       *application.LinkService
 	logger        *slog.Logger
 }
 
@@ -74,6 +75,13 @@ func NewBot(cfg Config, cardSvc *application.CardService, alertSvc *application.
 func (b *Bot) SetPreconService(ps *application.PreconService) {
 	if b != nil {
 		b.preconSvc = ps
+	}
+}
+
+// SetLinkService abilita in /start il link monouso che collega il browser a questa chat.
+func (b *Bot) SetLinkService(ls *application.LinkService) {
+	if b != nil {
+		b.linkSvc = ls
 	}
 }
 
@@ -184,12 +192,11 @@ func (b *Bot) WebhookHandler() http.HandlerFunc {
 			httpx.Error(w, http.StatusServiceUnavailable, "bot Telegram non configurato")
 			return
 		}
-		if b.webhookSecret != "" {
-			got := r.Header.Get("X-Telegram-Bot-Api-Secret-Token")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(b.webhookSecret)) != 1 {
-				httpx.Error(w, http.StatusUnauthorized, "secret webhook non valido")
-				return
-			}
+		// Senza segreto configurato si rifiuta tutto: chiunque potrebbe fingersi Telegram.
+		got := r.Header.Get("X-Telegram-Bot-Api-Secret-Token")
+		if b.webhookSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(b.webhookSecret)) != 1 {
+			httpx.Error(w, http.StatusUnauthorized, "secret webhook non valido")
+			return
 		}
 		var upd Update
 		if err := httpx.Decode(w, r, &upd, httpx.DecodeOptions{AllowUnknownFields: true}); err != nil {
@@ -221,7 +228,7 @@ func (b *Bot) HandleUpdate(ctx context.Context, upd Update) {
 	var reply string
 	switch strings.ToLower(cmd) {
 	case "/start", "/help":
-		reply = b.buildStartReply(chatID)
+		reply = b.buildStartReply(ctx, upd.Message.Chat.ID)
 	case "/dips":
 		reply = b.buildDipsReply(ctx)
 	case "/precons":
@@ -229,7 +236,7 @@ func (b *Bot) HandleUpdate(ctx context.Context, upd Update) {
 	case "/status":
 		reply = b.buildStatusReply(ctx, chatID)
 	default:
-		reply = "Comandi disponibili:\n• /start — Mostra il tuo Chat ID per collegare gli alert\n• /dips — Top 5 cali di prezzo MTG di oggi\n• /precons — Migliori Precon Commander per EV singole\n• /status — I tuoi alert di prezzo attivi"
+		reply = "Comandi disponibili:\n• /start — Collega il sito a questa chat per gestire gli alert\n• /dips — Top 5 cali di prezzo MTG di oggi\n• /precons — Migliori Precon Commander per EV singole\n• /status — I tuoi alert di prezzo attivi"
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -239,17 +246,37 @@ func (b *Bot) HandleUpdate(ctx context.Context, upd Update) {
 	}
 }
 
-func (b *Bot) buildStartReply(chatID string) string {
+func (b *Bot) buildStartReply(ctx context.Context, chatID int64) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "👋 <b>Benvenuto su DeckDrop!</b>\n\n")
-	fmt.Fprintf(&sb, "Il tuo <b>Telegram Chat ID</b> per ricevere gli alert di prezzo è:\n")
-	fmt.Fprintf(&sb, "<code>%s</code>\n\n", html.EscapeString(chatID))
-	if b.publicURL != "" {
-		quickURL := fmt.Sprintf("%s/?chat_id=%s", b.publicURL, url.QueryEscape(chatID))
-		fmt.Fprintf(&sb, "🔗 <a href=\"%s\">Apri DeckDrop già collegato al tuo Chat ID</a>\n\n", html.EscapeString(quickURL))
-	}
+	b.writeLinkSection(ctx, &sb, chatID)
 	fmt.Fprintf(&sb, "Comandi rapidi:\n• /dips — Top 5 cali settimanali\n• /precons — Top Precon Commander EV\n• /status — Stato dei tuoi alert attivi")
 	return sb.String()
+}
+
+// writeLinkSection aggiunge il codice monouso. Nei gruppi (ID negativo) non viene emesso:
+// lo leggerebbero tutti i membri, che potrebbero gestire gli alert al posto di chi l'ha chiesto.
+func (b *Bot) writeLinkSection(ctx context.Context, sb *strings.Builder, chatID int64) {
+	if chatID <= 0 {
+		sb.WriteString("Per gestire gli alert scrivimi /start in una chat privata.\n\n")
+		return
+	}
+	if b.linkSvc == nil {
+		sb.WriteString("Il collegamento al sito non è disponibile in questo momento.\n\n")
+		return
+	}
+	code, err := b.linkSvc.Issue(ctx, strconv.FormatInt(chatID, 10))
+	if err != nil {
+		b.logger.Error("emissione codice di collegamento fallita", "err", err)
+		sb.WriteString("Non riesco a creare il link di accesso. Riprova tra poco con /start.\n\n")
+		return
+	}
+	if b.publicURL != "" {
+		// Il codice sta nel frammento (#): il browser non lo invia al server, quindi non finisce nei log.
+		fmt.Fprintf(sb, "🔗 <a href=\"%s\">Collega DeckDrop a questa chat</a>\n\n", html.EscapeString(b.publicURL+"/#link="+code))
+	}
+	fmt.Fprintf(sb, "Oppure incolla questo codice sul sito, in <b>Alerts</b>:\n<code>%s</code>\n\n", html.EscapeString(code))
+	fmt.Fprintf(sb, "Vale %d minuti e una volta sola. Non condividerlo: permette di gestire i tuoi alert.\n\n", int(application.LinkTTL.Minutes()))
 }
 
 func (b *Bot) buildDipsReply(ctx context.Context) string {
@@ -302,7 +329,7 @@ func (b *Bot) buildStatusReply(ctx context.Context, chatID string) string {
 		return "Errore nella lettura dei tuoi alert."
 	}
 	if len(list) == 0 {
-		return fmt.Sprintf("🔔 Non hai alert attivi collegati al Chat ID <code>%s</code>.\nImpostane uno dalla web app di DeckDrop!", html.EscapeString(chatID))
+		return "🔔 Non hai alert attivi. Usa /start per collegare il sito e impostarne uno."
 	}
 
 	var sb strings.Builder
