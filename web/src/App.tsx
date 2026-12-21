@@ -23,6 +23,7 @@ import type {
 import PriceChart from './components/PriceChart';
 import CardDetailModal from './components/CardDetailModal';
 import AlertModal, { type AlertDraft } from './components/AlertModal';
+import PreconPage from './components/PreconPage';
 import PreconView from './components/PreconView';
 import PriceLinks from './components/PriceLinks';
 
@@ -54,9 +55,23 @@ function resolveTabFromPath(pathname: string): AppTab {
   return 'analyzer';
 }
 
+function preconIdFromPath(pathname: string): string | null {
+  const match = /^\/precons\/([^/]+)\/?$/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+const TAB_TITLES: Record<AppTab, string> = {
+  analyzer: 'DeckDrop · MTG deck prices in EUR and price drop alerts',
+  dips: 'MTG price dips this week in EUR · DeckDrop',
+  precons: 'Commander precons: buy the box or the singles? · DeckDrop',
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(() =>
     resolveTabFromPath(window.location.pathname)
+  );
+  const [preconId, setPreconId] = useState<string | null>(() =>
+    preconIdFromPath(window.location.pathname)
   );
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
@@ -106,7 +121,10 @@ export default function App() {
 
   useEffect(() => {
     const onPop = () => {
-      setActiveTab(resolveTabFromPath(window.location.pathname));
+      const tab = resolveTabFromPath(window.location.pathname);
+      setActiveTab(tab);
+      setPreconId(preconIdFromPath(window.location.pathname));
+      document.title = TAB_TITLES[tab];
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -114,6 +132,9 @@ export default function App() {
 
   const switchTab = (tab: AppTab) => {
     setActiveTab(tab);
+    setPreconId(null);
+    // Il titolo della prima pagina lo mette il server; qui si aggiorna quando si cambia sezione.
+    document.title = TAB_TITLES[tab];
     const targetPath = tab === 'dips' ? '/dips' : tab === 'precons' ? '/precons' : '/';
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
@@ -671,7 +692,15 @@ export default function App() {
             )}
           </div>
         ) : activeTab === 'precons' ? (
-          <PreconView onSelectCard={(oid) => setSelectedOracleId(oid)} />
+          preconId ? (
+            <PreconPage
+              id={preconId}
+              onSelectCard={(oid) => setSelectedOracleId(oid)}
+              onCreateAlert={openAlertFor}
+            />
+          ) : (
+            <PreconView onSelectCard={(oid) => setSelectedOracleId(oid)} />
+          )
         ) : (
           /* View 2: Price Dips Radar (/dips) */
           <section className="space-y-6">
@@ -844,6 +873,16 @@ export default function App() {
             >
               Privacy Policy (GDPR)
             </a>
+            {health?.donation_url && (
+              <a
+                href={health.donation_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-zinc-400 underline decoration-zinc-700 underline-offset-4 hover:text-emerald-400"
+              >
+                Support DeckDrop
+              </a>
+            )}
             {health?.etl?.last_success_at && (
               <span className="font-mono text-[11px] text-zinc-600">
                 Last ETL: {new Date(health.etl.last_success_at).toLocaleString()}

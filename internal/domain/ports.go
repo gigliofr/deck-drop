@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"time"
 
 	"github.com/gigliofr/gokit/authx/onetime"
 )
@@ -42,6 +43,15 @@ type WatchlistRepository interface {
 	Delete(ctx context.Context, chatID, id string) error
 }
 
+// ActivityRepository ricorda prima e ultima visita degli utenti collegati.
+type ActivityRepository interface {
+	// Touch aggiorna l'ultima visita, al massimo una scrittura al giorno per utente.
+	Touch(ctx context.Context, chatID string, now time.Time) error
+	List(ctx context.Context) ([]UserActivity, error)
+	Get(ctx context.Context, chatID string) (*UserActivity, error)
+	Delete(ctx context.Context, chatID string) error
+}
+
 // SystemStateRepository memorizza metadati operativi come l'ultimo run ETL.
 type SystemStateRepository interface {
 	GetETLStatus(ctx context.Context) (ETLStatus, error)
@@ -54,6 +64,7 @@ type Store interface {
 	PriceHistory() PriceHistoryRepository
 	Watchlists() WatchlistRepository
 	SystemState() SystemStateRepository
+	Activity() ActivityRepository
 	// LinkTokens conserva (solo come hash) i codici monouso che collegano il browser alla chat Telegram.
 	LinkTokens() onetime.Store
 	Ping(ctx context.Context) error

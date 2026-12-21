@@ -24,6 +24,7 @@ const (
 	collWatchlists   = "watchlists"
 	collSystemState  = "system_state"
 	collLinkTokens   = "link_tokens"
+	collActivity     = "user_activity"
 	etlStateDocID    = "scryfall_etl"
 )
 
@@ -51,6 +52,7 @@ type MongoStore struct {
 	watchlists   *watchlistRepo
 	systemState  *systemStateRepo
 	linkTokens   *linkTokenRepo
+	activity     *activityRepo
 }
 
 // New crea un MongoStore e garantisce tutti gli indici operativi + TTL retention.
@@ -90,6 +92,13 @@ func New(ctx context.Context, client *mongo.Client, dbName string, retentionDays
 			{Keys: bson.D{{Key: "telegram_chat_id", Value: 1}, {Key: "active", Value: 1}}},
 			{Keys: bson.D{{Key: "active", Value: 1}}},
 		},
+		collActivity: {
+			{
+				// Chi non torna per UsageRetention sparisce da solo.
+				Keys:    bson.D{{Key: "last_seen", Value: 1}},
+				Options: options.Index().SetExpireAfterSeconds(int32(domain.UsageRetention.Seconds())).SetName("ttl_last_seen"),
+			},
+		},
 		collLinkTokens: {
 			{
 				Keys:    bson.D{{Key: "purpose", Value: 1}, {Key: "hash", Value: 1}},
@@ -118,6 +127,7 @@ func New(ctx context.Context, client *mongo.Client, dbName string, retentionDays
 		watchlists:   &watchlistRepo{coll: db.Collection(collWatchlists)},
 		systemState:  &systemStateRepo{coll: db.Collection(collSystemState)},
 		linkTokens:   &linkTokenRepo{coll: db.Collection(collLinkTokens)},
+		activity:     &activityRepo{coll: db.Collection(collActivity)},
 	}, nil
 }
 
@@ -126,6 +136,7 @@ func (s *MongoStore) PriceHistory() domain.PriceHistoryRepository { return s.pri
 func (s *MongoStore) Watchlists() domain.WatchlistRepository      { return s.watchlists }
 func (s *MongoStore) SystemState() domain.SystemStateRepository   { return s.systemState }
 func (s *MongoStore) LinkTokens() onetime.Store                   { return s.linkTokens }
+func (s *MongoStore) Activity() domain.ActivityRepository         { return s.activity }
 func (s *MongoStore) Ping(ctx context.Context) error              { return mongox.Ping(ctx, s.client) }
 
 // ---------------------------------------------------------------------------

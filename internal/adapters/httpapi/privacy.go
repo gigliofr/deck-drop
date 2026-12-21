@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gigliofr/deck-drop/internal/adapters/mongodb"
+	"github.com/gigliofr/deck-drop/internal/domain"
 	"github.com/gigliofr/gokit/contentx"
 	"github.com/gigliofr/gokit/httpx"
 	"github.com/gigliofr/gokit/privacyx"
@@ -42,6 +44,17 @@ func (s *Server) buildPrivacyRegistry() *privacyx.Registry {
 
 	reg.Export("watchlists", func(ctx context.Context, chatID string) (any, error) {
 		return s.opts.Store.Watchlists().ListByChatID(ctx, chatID)
+	})
+
+	reg.Export("user_activity", func(ctx context.Context, chatID string) (any, error) {
+		a, err := s.opts.Store.Activity().Get(ctx, chatID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, nil
+		}
+		return a, err
+	})
+	reg.Erase("user_activity", func(ctx context.Context, chatID string) error {
+		return s.opts.Store.Activity().Delete(ctx, chatID)
 	})
 
 	reg.Erase("watchlists", func(ctx context.Context, chatID string) error {
@@ -128,6 +141,10 @@ func (s *Server) defaultPrivacyPolicy() privacyx.Policy {
 			Period: "Cancellati all'uso o, se non usati, poco dopo la scadenza di 10 minuti.",
 		},
 		{
+			What:   "Data della prima e dell'ultima visita di chi ha collegato Telegram",
+			Period: fmt.Sprintf("Cancellate dopo %d giorni senza visite, o subito con la cancellazione completa.", int(domain.UsageRetention.Hours()/24)),
+		},
+		{
 			What:   "Statistiche di navigazione aggregate (site-analytics)",
 			Period: "Nessun cookie né salvataggio dell'indirizzo IP: hash giornaliero con salt cancellato ogni 24 ore; eventi aggregati conservati 90 giorni.",
 		},
@@ -145,6 +162,7 @@ func (s *Server) defaultPrivacyPolicy() privacyx.Policy {
 		Controller: privacyx.Party{Name: ctrlName, Email: ctrlEmail},
 		Data: []string{
 			"Telegram Chat ID (solo se scegli volontariamente di attivare un alert di prezzo)",
+			"Data della prima e dell'ultima visita, solo se hai collegato Telegram",
 			"Liste di carte / mazzi MTG inviati per il calcolo costi o salvati in una watchlist",
 			"Log tecnici di sicurezza con indirizzi IP anonimizzati (ultimo ottetto azzerato tramite gokit/logx)",
 		},
@@ -152,6 +170,10 @@ func (s *Server) defaultPrivacyPolicy() privacyx.Policy {
 			{
 				What:       "Analisi costi EUR delle decklist MTG e invio notifiche di ribasso su Telegram richieste dall'utente",
 				LegalBasis: "Esecuzione del servizio richiesto dall'interessato (art. 6.1.b GDPR)",
+			},
+			{
+				What:       "Capire quante persone collegate tornano a usare il servizio, solo in forma di conteggi",
+				LegalBasis: "Legittimo interesse del titolare (art. 6.1.f GDPR)",
 			},
 			{
 				What:       "Sicurezza dell'infrastruttura, rate limiting anti-abuso e monitoraggio operativo",

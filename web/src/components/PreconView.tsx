@@ -236,7 +236,7 @@ export default function PreconView({ onSelectCard }: PreconViewProps) {
           )}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {shown.slice(0, visible).map((p) => (
-              <PreconCard key={p.id} precon={p} onSelectCard={onSelectCard} askPrice />
+              <PreconCard key={p.id} precon={p} onSelectCard={onSelectCard} askPrice linked />
             ))}
           </div>
           {shown.length > visible && (

@@ -62,8 +62,12 @@ func chatIDFromSession(r *http.Request) (string, bool) {
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	chatID, ok := s.sessions.Get(r, sessionCookie)
+	connected := ok && chatID != ""
+	if connected {
+		s.touch(r, chatID)
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.JSON(w, http.StatusOK, map[string]any{"connected": ok && chatID != ""})
+	httpx.JSON(w, http.StatusOK, map[string]any{"connected": connected})
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -85,8 +89,19 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sessions.Set(w, sessionCookie, chatID, sessionTTL)
+	s.touch(r, chatID)
+	s.opts.Analytics.Track(r, "telegram_connected", nil)
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.JSON(w, http.StatusOK, map[string]any{"connected": true})
+}
+
+// touch registra la visita. Un errore non deve impedire l'uso del sito.
+func (s *Server) touch(r *http.Request, chatID string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.usage.Touch(ctx, chatID); err != nil {
+		s.opts.Logger.Warn("visita non registrata", "err", err)
+	}
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, _ *http.Request) {

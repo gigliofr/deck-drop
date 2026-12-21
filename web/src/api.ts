@@ -4,6 +4,7 @@ import type {
   CardDetailResponse,
   CardSearchResult,
   HealthResponse,
+  PreconDetail,
   PreconEvaluation,
   PricingMode,
   Watchlist,
@@ -74,6 +75,9 @@ export const api = {
     const res = await request<{ items: PreconEvaluation[] }>('/api/v1/precons');
     return res.items || [];
   },
+
+  getPrecon: (id: string) =>
+    request<PreconDetail>(`/api/v1/precons/${encodeURIComponent(id)}`),
 
   evaluatePrecon: (payload: { name: string; sealed_price_eur: number; decklist: string }) =>
     request<PreconEvaluation>('/api/v1/precons/evaluate', {

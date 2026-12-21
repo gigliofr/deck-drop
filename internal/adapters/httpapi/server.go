@@ -40,6 +40,7 @@ type ServerOptions struct {
 	SessionSecret         string
 	SecureCookies         bool
 	PublicURL             string
+	DonationURL           string
 	RetentionDays         int
 	PrivacyControllerName string
 	PrivacyContactEmail   string
@@ -60,6 +61,7 @@ type Server struct {
 	privacy  *privacyx.Registry
 	cms      *contentx.Client
 	links    *application.LinkService
+	usage    *application.UsageService
 	sessions *session.Signer
 }
 
@@ -81,6 +83,7 @@ func NewServer(opts ServerOptions) *Server {
 	}
 	if opts.Store != nil {
 		s.links = application.NewLinkService(opts.Store)
+		s.usage = application.NewUsageService(opts.Store)
 	}
 	s.privacy = s.buildPrivacyRegistry()
 	return s
@@ -114,6 +117,7 @@ func (s *Server) Router() http.Handler {
 		r.Use(mw.RealIP)
 	}
 	r.Use(mw.Recover(s.opts.PanicHook))
+	r.Use(middleware.GetHead) // anteprime dei link e crawler usano anche HEAD
 	r.Use(middleware.Timeout(30 * time.Second))
 	r.Use(mw.CORS(mw.CORSOptions{
 		AllowedOrigins: s.opts.CORSOrigins,
@@ -145,6 +149,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/market/dips", s.handleListDips)
 		api.With(analyzeLimit).Post("/decks/analyze", s.handleAnalyzeDeck)
 		api.Get("/precons", s.handleListPrecons)
+		api.Get("/precons/{id}", s.handleGetPrecon)
 		api.With(analyzeLimit).Post("/precons/evaluate", s.handleEvaluatePrecon)
 
 		// Collegamento browser <-> chat Telegram con il codice monouso inviato dal bot (/start)
@@ -172,7 +177,15 @@ func (s *Server) Router() http.Handler {
 	// Pagina informativa privacy pubblica (content-hub o gokit/privacyx)
 	r.Get("/privacy", s.handlePrivacy)
 
-	// Serve SPA static files con fallback su index.html (pattern quota-zero)
+	// Pagine della SPA con titolo e contenuto propri per i motori di ricerca
+	r.Get("/", s.handleHomePage)
+	r.Get("/dips", s.handleDipsPage)
+	r.Get("/precons", s.handlePreconsPage)
+	r.Get("/precons/{id}", s.handlePreconPage)
+	r.Get("/robots.txt", s.handleRobots)
+	r.Get("/sitemap.xml", s.handleSitemap)
+
+	// Serve SPA static files; il resto è una pagina inesistente
 	r.Get("/*", s.handleSPA)
 
 	return r
@@ -200,6 +213,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"etl":                   etlStatus,
 		"telegram_bot_enabled":  s.opts.Bot != nil && s.opts.Bot.Enabled(),
 		"telegram_bot_username": s.opts.TelegramBotUsername,
+		"donation_url":          s.opts.DonationURL,
 		"timestamp":             time.Now().UTC(),
 	})
 }
@@ -280,6 +294,19 @@ func (s *Server) handleListPrecons(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func (s *Server) handleGetPrecon(w http.ResponseWriter, r *http.Request) {
+	if s.opts.PreconSvc == nil {
+		httpx.Error(w, http.StatusNotFound, "precon non trovato")
+		return
+	}
+	d, err := s.opts.PreconSvc.Detail(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, d)
+}
+
 func (s *Server) handleEvaluatePrecon(w http.ResponseWriter, r *http.Request) {
 	if s.opts.PreconSvc == nil {
 		httpx.Error(w, http.StatusServiceUnavailable, "servizio precon non disponibile")
@@ -352,9 +379,6 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cleanPath := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	if cleanPath == "." {
-		cleanPath = "index.html"
-	}
 	full := filepath.Join(s.opts.WebDistDir, cleanPath)
 	if info, err := os.Stat(full); err == nil && !info.IsDir() {
 		if strings.HasSuffix(cleanPath, "sw.js") || strings.HasSuffix(cleanPath, "index.html") {
@@ -363,16 +387,7 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, full)
 		return
 	}
-	indexPath := filepath.Join(s.opts.WebDistDir, "index.html")
-	if _, err := os.Stat(indexPath); err != nil {
-		httpx.JSON(w, http.StatusOK, map[string]string{
-			"service": "deck-drop",
-			"message": "Frontend non ancora compilato. Esegui 'npm run build' nella cartella web/.",
-		})
-		return
-	}
-	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeFile(w, r, indexPath)
+	s.renderNotFound(w)
 }
 
 func writeDomainError(w http.ResponseWriter, err error) {

@@ -88,3 +88,22 @@ type PreconEvaluation struct {
 	Verdict        PreconVerdict   `json:"verdict,omitempty"`
 	TopCards       []PreconTopCard `json:"top_cards"`
 }
+
+// PreconCardLine è una carta del precon con i due prezzi a confronto.
+type PreconCardLine struct {
+	Name            string  `json:"name"`
+	OracleID        string  `json:"oracle_id,omitempty"` // vuoto se la carta non ha un prezzo attuale
+	Quantity        int     `json:"quantity"`
+	SetCode         string  `json:"set_code"`
+	CollectorNumber string  `json:"collector_number"`
+	IsFoil          bool    `json:"is_foil,omitempty"`
+	CheapestEUR     float64 `json:"cheapest_eur,omitempty"`
+	// ExactEUR è il prezzo della stampa contenuta nella scatola; assente se non è noto.
+	ExactEUR float64 `json:"exact_eur,omitempty"`
+}
+
+// PreconDetail è la valutazione di un precon con la lista completa.
+type PreconDetail struct {
+	PreconEvaluation
+	Cards []PreconCardLine `json:"cards"`
+}
