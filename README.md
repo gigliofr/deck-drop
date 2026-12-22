@@ -58,6 +58,14 @@ Le liste vengono da [taw/magic-preconstructed-decks-data](https://github.com/taw
 
 ---
 
+## Statistiche e donazioni
+
+- **Visite ed eventi anonimi:** `site-analytics`, attivo con `ANALYTICS_ENDPOINT` e `ANALYTICS_TOKEN`.
+- **Utenti che tornano:** per chi collega Telegram si salvano solo prima e ultima visita (90 giorni, collezione `user_activity`). Il lunedì alle 08:00 UTC il riepilogo va nei log e, con `OPS_TELEGRAM_*` impostate, su Telegram.
+- **Donazioni:** `DONATION_URL` (https) mostra il link nel footer.
+
+---
+
 ## Accesso agli alert
 
 Non ci sono password: `/start` nel bot invia un codice monouso (10 minuti) che collega il browser alla chat con un cookie di sessione `HttpOnly` di 30 giorni. Il chat ID si ricava solo dalla sessione. La chiave dei cookie deriva da `TELEGRAM_BOT_TOKEN`, oppure da `SESSION_SECRET` se impostata. In sviluppo senza bot il codice per la chat demo compare nel log di avvio.

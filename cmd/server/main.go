@@ -138,6 +138,21 @@ func run(cfg config.Config, log *slog.Logger) error {
 	}); err != nil {
 		return fmt.Errorf("configurazione ETL_CRON %q non valida: %w", cfg.ETLCron, err)
 	}
+	// Riepilogo d'uso il lunedì alle 08:00 UTC, sul canale Telegram operativo e nei log.
+	usageSvc := application.NewUsageService(st)
+	if _, err := scheduler.AddFunc("0 8 * * 1", func() {
+		jobCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		report, err := usageSvc.Report(jobCtx)
+		if err != nil {
+			log.Warn("riepilogo d'uso non riuscito", "err", err)
+			return
+		}
+		log.Info("riepilogo d'uso settimanale", "report", report)
+		ops.Info("usage-weekly", "Riepilogo settimanale", report)
+	}); err != nil {
+		return err
+	}
 	scheduler.Start()
 	go func() {
 		warmCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -174,6 +189,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		SessionSecret:         sessionSecret,
 		SecureCookies:         !cfg.IsDev(),
 		PublicURL:             cfg.PublicURL,
+		DonationURL:           cfg.DonationURL,
 		RetentionDays:         cfg.PriceHistoryRetentionDays,
 		PrivacyControllerName: cfg.PrivacyControllerName,
 		PrivacyContactEmail:   cfg.PrivacyContactEmail,

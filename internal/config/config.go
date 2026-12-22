@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -36,6 +37,9 @@ type Config struct {
 	TelegramWebhookSecret string
 	// SessionSecret firma i cookie di sessione; se vuoto la chiave deriva da TelegramBotToken.
 	SessionSecret string
+
+	// DonationURL è la pagina per le donazioni; vuoto = nessun link nel sito.
+	DonationURL string
 
 	PrivacyControllerName string
 	PrivacyContactEmail   string
@@ -93,10 +97,20 @@ func Load() Config {
 		TelegramMode:              strings.ToLower(envx.String("TELEGRAM_MODE", "polling")),
 		TelegramWebhookSecret:     envx.String("TELEGRAM_WEBHOOK_SECRET", ""),
 		SessionSecret:             envx.String("SESSION_SECRET", ""),
+		DonationURL:               httpsURL(envx.String("DONATION_URL", "")),
 		PrivacyControllerName:     envx.String("PRIVACY_CONTROLLER_NAME", "Francesco Giglio"),
 		PrivacyContactEmail:       envx.First("PRIVACY_CONTACT_EMAIL", "PRIVACY_CONTACT", "SUPPORT_EMAIL"),
 		ContentHubURL:             envx.String("CONTENT_HUB_URL", ""),
 		ContentHubSpace:           envx.String("CONTENT_HUB_SPACE", "deck-drop"),
 		ContentHubKey:             envx.String("CONTENT_HUB_KEY", ""),
 	}
+}
+
+// httpsURL scarta gli indirizzi che non sono https, perché finiscono in un link del sito.
+func httpsURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	return raw
 }

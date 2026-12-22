@@ -21,6 +21,7 @@ type Store struct {
 	watchlists map[string]domain.Watchlist
 	etlStatus  domain.ETLStatus
 	linkTokens *onetime.Memory
+	activity   map[string]domain.UserActivity
 }
 
 // New crea uno Store in-memory vuoto e thread-safe.
@@ -30,6 +31,7 @@ func New() *Store {
 		history:    make(map[string]map[string]domain.PricePoint),
 		watchlists: make(map[string]domain.Watchlist),
 		linkTokens: onetime.NewMemory(),
+		activity:   make(map[string]domain.UserActivity),
 	}
 }
 
@@ -38,6 +40,7 @@ func (s *Store) PriceHistory() domain.PriceHistoryRepository { return &memHistor
 func (s *Store) Watchlists() domain.WatchlistRepository      { return &memWatchlists{s} }
 func (s *Store) SystemState() domain.SystemStateRepository   { return &memState{s} }
 func (s *Store) LinkTokens() onetime.Store                   { return s.linkTokens }
+func (s *Store) Activity() domain.ActivityRepository         { return &memActivity{s} }
 func (s *Store) Ping(context.Context) error                  { return nil }
 
 type memCards struct{ s *Store }

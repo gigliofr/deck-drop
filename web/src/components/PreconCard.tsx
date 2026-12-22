@@ -33,6 +33,8 @@ interface PreconCardProps {
   onSelectCard: (oracleId: string) => void;
   /** Mostra il campo per confrontare il prezzo trovato in negozio. */
   askPrice?: boolean;
+  /** Il nome porta alla pagina con la lista completa. */
+  linked?: boolean;
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone: string }) {
@@ -73,7 +75,7 @@ function PriceCheck({ rebuildCost, id }: { rebuildCost: number; id: string }) {
   );
 }
 
-export default function PreconCard({ precon: p, onSelectCard, askPrice }: PreconCardProps) {
+export default function PreconCard({ precon: p, onSelectCard, askPrice, linked }: PreconCardProps) {
   const incomplete = p.verdict === 'incomplete';
   const meta = p.verdict ? VERDICT_META[p.verdict] : null;
   const missing = p.listed_cards - p.resolved_cards;
@@ -91,7 +93,15 @@ export default function PreconCard({ precon: p, onSelectCard, askPrice }: Precon
             />
           )}
           <div className="min-w-0 flex-1">
-            <h3 className="text-base font-bold text-zinc-100">{p.name}</h3>
+            <h3 className="text-base font-bold text-zinc-100">
+              {linked ? (
+                <a href={`/precons/${p.id}`} className="hover:text-emerald-400">
+                  {p.name}
+                </a>
+              ) : (
+                p.name
+              )}
+            </h3>
             {p.release_name && (
               <p className="text-xs text-zinc-400">
                 {p.release_name} {p.released_at ? `(${p.released_at.slice(0, 4)})` : ''}

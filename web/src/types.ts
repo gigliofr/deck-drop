@@ -134,6 +134,7 @@ export interface HealthResponse {
   cards_indexed: number;
   telegram_bot_enabled: boolean;
   telegram_bot_username?: string;
+  donation_url?: string;
   etl: {
     running: boolean;
     last_run_at?: string;
@@ -177,4 +178,20 @@ export interface PreconEvaluation {
   roi_pct?: number;
   verdict?: PreconVerdict;
   top_cards: PreconTopCard[];
+}
+
+export interface PreconCardLine {
+  name: string;
+  oracle_id?: string;
+  quantity: number;
+  set_code: string;
+  collector_number: string;
+  is_foil?: boolean;
+  cheapest_eur?: number;
+  /** Prezzo della stampa contenuta nella scatola. */
+  exact_eur?: number;
+}
+
+export interface PreconDetail extends PreconEvaluation {
+  cards: PreconCardLine[];
 }

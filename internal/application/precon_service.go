@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ type PreconService struct {
 	// Il catalogo si valuta tutto insieme, una volta per ETL: i prezzi cambiano solo allora.
 	mu       sync.Mutex
 	cached   []domain.PreconEvaluation
+	details  map[string]*domain.PreconDetail
 	cachedAt time.Time // LastSuccessAt dell'ETL a cui si riferisce cached
 }
 
@@ -55,16 +57,52 @@ func NewPreconService(store domain.Store, catalog []domain.PreconDeck) *PreconSe
 
 // ListEvaluated restituisce i precon valutabili, dal più recente. Quelli con troppi prezzi mancanti non compaiono.
 func (s *PreconService) ListEvaluated(ctx context.Context) ([]domain.PreconEvaluation, error) {
-	etlAt, err := s.lastETL(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	// Il lock copre anche il calcolo: richieste contemporanee non lo ripetono.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refresh(ctx); err != nil {
+		return nil, err
+	}
+	return s.cached, nil
+}
+
+// Detail restituisce un precon con tutte le carte. Se i prezzi non sono disponibili dà comunque la lista,
+// con Verdict = incomplete: la pagina pubblica deve restare raggiungibile.
+func (s *PreconService) Detail(ctx context.Context, id string) (*domain.PreconDetail, error) {
+	i := slices.IndexFunc(s.catalog, func(p parsedPrecon) bool { return p.deck.ID == id })
+	if i < 0 {
+		return nil, fmt.Errorf("%w: precon %q", domain.ErrNotFound, id)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refresh(ctx); err != nil {
+		p := s.catalog[i]
+		ev, cards := evaluatePrecon(p.deck, p.entries, &preconPrices{}, 0)
+		return &domain.PreconDetail{PreconEvaluation: ev, Cards: cards}, nil
+	}
+	return s.details[id], nil
+}
+
+// Catalog elenca tutti i precon con la lista completa, dal più recente.
+func (s *PreconService) Catalog() []domain.PreconDeck {
+	out := make([]domain.PreconDeck, len(s.catalog))
+	for i, p := range s.catalog {
+		out[i] = p.deck
+	}
+	return out
+}
+
+// refresh rivaluta il catalogo se l'ETL ha portato prezzi nuovi. Va chiamata con il lock preso.
+func (s *PreconService) refresh(ctx context.Context) error {
+	etlAt, err := s.lastETL(ctx)
+	if err != nil {
+		if len(s.cached) > 0 {
+			return nil // meglio i valori di ieri che una pagina vuota
+		}
+		return err
+	}
 	if len(s.cached) > 0 && s.cachedAt.Equal(etlAt) {
-		return s.cached, nil
+		return nil
 	}
 
 	lists := make([][]domain.ParsedDeckEntry, len(s.catalog))
@@ -74,18 +112,21 @@ func (s *PreconService) ListEvaluated(ctx context.Context) ([]domain.PreconEvalu
 	prices, err := s.loadPrices(ctx, lists, etlAt)
 	if err != nil {
 		if len(s.cached) > 0 {
-			return s.cached, nil // meglio i valori di ieri che una pagina vuota
+			return nil
 		}
-		return nil, err
+		return err
 	}
+	details := make(map[string]*domain.PreconDetail, len(s.catalog))
 	out := make([]domain.PreconEvaluation, 0, len(s.catalog))
 	for _, p := range s.catalog {
-		if ev := evaluatePrecon(p.deck, p.entries, prices, 0); ev.Verdict != domain.VerdictIncomplete {
+		ev, cards := evaluatePrecon(p.deck, p.entries, prices, 0)
+		details[p.deck.ID] = &domain.PreconDetail{PreconEvaluation: ev, Cards: cards}
+		if ev.Verdict != domain.VerdictIncomplete {
 			out = append(out, ev)
 		}
 	}
-	s.cached, s.cachedAt = out, etlAt
-	return out, nil
+	s.cached, s.details, s.cachedAt = out, details, etlAt
+	return nil
 }
 
 // lastETL è l'ora dell'ultimo aggiornamento prezzi riuscito; zero se non ce n'è ancora stato uno.
@@ -121,7 +162,7 @@ func (s *PreconService) EvaluateCustom(ctx context.Context, in EvaluatePreconInp
 	if err != nil {
 		return nil, err
 	}
-	ev := evaluatePrecon(domain.PreconDeck{ID: "custom", Name: name}, entries, prices, in.SealedPriceEUR)
+	ev, _ := evaluatePrecon(domain.PreconDeck{ID: "custom", Name: name}, entries, prices, in.SealedPriceEUR)
 	if ev.ResolvedCards == 0 {
 		return nil, fmt.Errorf("%w: nessuna carta della lista è presente nel database", domain.ErrNotFound)
 	}
@@ -219,7 +260,7 @@ func (p *preconPrices) exactPrice(e domain.ParsedDeckEntry) (domain.Card, float6
 }
 
 // evaluatePrecon è puro: stessi prezzi, stesso risultato. sealed = 0 significa prezzo del sigillato sconosciuto.
-func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, prices *preconPrices, sealed float64) domain.PreconEvaluation {
+func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, prices *preconPrices, sealed float64) (domain.PreconEvaluation, []domain.PreconCardLine) {
 	ev := domain.PreconEvaluation{
 		ID: d.ID, Name: d.Name, ReleaseName: d.ReleaseName, SetCode: strings.ToUpper(d.SetCode),
 		ReleasedAt: d.ReleasedAt, CommanderName: d.CommanderName,
@@ -232,7 +273,12 @@ func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, price
 
 	var rebuild, resale, over2 float64
 	exactCards := 0
-	for _, e := range entries {
+	lines := make([]domain.PreconCardLine, len(entries))
+	for i, e := range entries {
+		lines[i] = domain.PreconCardLine{
+			Name: e.Name, Quantity: e.Quantity, SetCode: strings.ToUpper(e.SetCode),
+			CollectorNumber: e.CollectorNumber, IsFoil: e.IsFoil,
+		}
 		cheapest, ok := prices.cheapest[e.NameLower]
 		if !ok {
 			ev.Unresolved = append(ev.Unresolved, e.Name)
@@ -241,12 +287,14 @@ func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, price
 		qty := float64(e.Quantity)
 		ev.ResolvedCards += e.Quantity
 		rebuild += cheapest.EffectiveEUR() * qty
+		lines[i].Name, lines[i].OracleID, lines[i].CheapestEUR = cheapest.Name, cheapest.OracleID, cheapest.EffectiveEUR()
 
 		// Senza prezzo della stampa esatta si usa la più economica: una stima prudente.
 		card, unit := cheapest, cheapest.EffectiveEUR()
 		if c, price, ok := prices.exactPrice(e); ok {
 			card, unit = c, price
 			exactCards += e.Quantity
+			lines[i].ExactEUR = price
 		}
 		line := domain.RoundEUR(unit * qty)
 		resale += line
@@ -280,7 +328,7 @@ func evaluatePrecon(d domain.PreconDeck, entries []domain.ParsedDeckEntry, price
 		ev.ROIPct = domain.RoundEUR((rebuild - sealed) / sealed * 100)
 		ev.Verdict = classifyVerdict(sealed, ev.CardsOver2EUR, ev.ROIPct)
 	}
-	return ev
+	return ev, lines
 }
 
 func classifyVerdict(sealedEUR, over2EUR, roiPct float64) domain.PreconVerdict {
